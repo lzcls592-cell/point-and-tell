@@ -125,9 +125,22 @@
       var key = sels[0] || (tag + '|' + text);
       if (seen[key]) return;
       seen[key] = true;
+      // 容器识别三件套：直系文本 / 子元素数 / 面积
+      // 容器（如 main > div）的 text 是整块文字，任何关键词都能"字面命中"，
+      // 不区分的话模型会把整页规则都堆到容器上，浮标叠成一列。
+      var own = '';
+      for (var ci = 0; ci < el.childNodes.length; ci++) {
+        var cn = el.childNodes[ci];
+        if (cn.nodeType === 3) own += cn.nodeValue;
+      }
+      own = own.replace(/\s+/g, ' ').trim().slice(0, 40);
+      var box = el.getBoundingClientRect();
       out.push({
         tag: tag,
         text: text,
+        own: own,
+        kids: el.children.length,
+        area: Math.round(box.width * box.height),
         placeholder: placeholder,
         type: el.getAttribute('type') || '',
         section: sectionOf(el),

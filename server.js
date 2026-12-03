@@ -832,47 +832,47 @@ async function fetchFeishuPrd(url) {
   return content;
 }
 
-// ---- AI 拆条：PRD → 结构化条目 ----
-const SPLIT_SYSTEM = `你是资深产品经理，负责把 PRD 拆解成可挂到原型控件上的批注条目。
-输入是一份 PRD（Markdown）。请拆成一条条独立的、可验证的批注条目。
-类型 type 六选一：field(字段规则) / interaction(交互行为) / state(异常态/状态) / metric(数据口径) / permission(权限可见) / version(版本关联)。
-输出 JSON：{"items":[{"ref":"章节号","type":"field","title":"简短标题","rule":"核心规则：这条规则在正常情况要求什么，保留关键数字与约束","exception":"异常态：失败/边界/为空/无权限时的表现；原文没写就填空字符串","acceptance":"验收点：可验证的判断条件，多条用换行分隔；原文没写就填空字符串","keywords":["原型上可能出现的文字1","文字2"]}]}
-要求：
-- keywords 是原型上很可能出现的按钮文案/字段名/标签，用于后续对齐，务必精确；
-- rule 保留原文关键数字（如 ≥90%、15MB、1000条）；
-- exception 和 acceptance 只写原文明确提到的，没有就填空字符串 ""，不要编造；
-- 数据口径、计算公式、验收标准这类原型上没有控件可挂的规则也要拆出来（type 用 metric/version），交给后续归位；
-- 一个控件一条，不琐碎；只输出 JSON，不要任何解释。`;
+// ---- 提示词：外部规则文件（prompts/*.md，支持项目级覆盖 + mtime 热更新） ----
+const PROMPTS_DIR = path.join(ROOT, 'prompts');
+const promptCache = {};   // file -> { mtime, text }
 
-// ---- AI 对齐：条目 × 元素 → 映射建议 ----
-const ALIGN_SYSTEM = `你是原型批注对齐助手，把 PRD 条目映射到原型元素。
-输入：items（PRD 条目，含 index/type/title/content/keywords）与 elements（原型元素，含 index/tag/text/placeholder）。
-任务：为每个 item 找最匹配的 element（若有）。判断：keywords 与 element 的 text/placeholder 命中权重最高，其次语义相关。
-输出 JSON：{"matches":[{"itemIndex":0,"elementIndex":5,"confidence":0.9,"reason":"关键词「提交」匹配按钮文本"}]}
-要求：只输出有把握的匹配（confidence≥0.6），没把握的不输出；一个 item 最多匹配一个 element；index 必须对应输入里的值；只输出 JSON。`;
+// 读取顺序：prompts/projects/<id>/<name>.md  →  prompts/<name>.md
+function loadPrompt(name, projectId, vars) {
+  const candidates = [];
+  if (projectId) candidates.push(path.join(PROMPTS_DIR, 'projects', projectId, name + '.md'));
+  candidates.push(path.join(PROMPTS_DIR, name + '.md'));
+  for (let i = 0; i < candidates.length; i++) {
+    const file = candidates[i];
+    if (!fs.existsSync(file)) continue;
+    const mtime = fs.statSync(file).mtimeMs;
+    if (!promptCache[file] || promptCache[file].mtime !== mtime) {
+      promptCache[file] = { mtime, text: fs.readFileSync(file, 'utf8') };
+    }
+    let text = promptCache[file].text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+    const v = vars || {};
+    Object.keys(v).forEach(function (k) {
+      text = text.split('{{' + k + '}}').join(String(v[k] == null ? '' : v[k]));
+    });
+    return text.trim();
+  }
+  throw new Error('提示词文件缺失：prompts/' + name + '.md');
+}
 
-// ---- 全量对齐：每条必归位（三级）----
-const ALIGN_ALL_SYSTEM = `你是原型批注归位助手。把每条 PRD 批注归到【正确的页面】上，一条都不能漏。
-输入：items（PRD 条目，含 index/title/rule/keywords/type）与 elements（原型界面元素，含 index/tag/text/placeholder/section/page）。
-elements 的 page 字段标明该元素属于哪个页面（如"创作中心/模版广场"、"新建创作"、"创作记录"、"工具库"、"美摄特效配置"、"模版广场·弹窗:xxx"）。
-关键：先判断这条规则讲的是【哪个页面/功能】的功能，就优先在该 page 的元素里找落点，不要全绑到第一个页面。
-对【每一条】item 决策归位级别 level（二选一）：
-- "element"：原型上只要有一个能"挂靠"这条规则的界面元素就绑上去。判定放宽到以下任一成立即可：
-  (1) keywords/title 与元素 text/placeholder 字面命中；
-  (2) 语义相关——规则讲的功能，界面上有对应的按钮、标签、卡片、区块、字段、tab、提示文案；
-  (3) 规则描述的页面/区域，元素恰好位于同一 section（section 字段标注了元素所在页面）；
-  (4) 规则讲的是某类数据/指标，界面上有展示该数据的卡片、数字、表格或筛选控件。
-  命中多个时选最贴切的一个 elementIndex，且该元素的 page 必须与规则所属功能一致。
-- "global"：仅当规则是【纯后台逻辑且界面完全无从体现】时才归全局。典型：埋点上报字段、接口取数口径、服务端计算公式、权限鉴权流程、验收交付标准，且原型上确实找不到任何可挂靠元素。
-归位原则：**尽量绑元素，谨慎归全局；绑元素时务必选对页面**。规则讲"视频脚本生成"就绑到新建创作页，讲"素材配置"就绑到素材配置弹窗，不要因为首页有相似按钮就绑首页。
-输出 JSON：{"results":[{"itemIndex":0,"level":"element","elementIndex":5,"page":"新建创作","reason":"脚本生成规则，匹配新建创作页的「生成脚本」按钮"},{"itemIndex":1,"level":"global","elementIndex":null,"page":"","reason":"埋点上报字段，界面无落点"}]}
-硬性要求：
-- results 数量必须等于 items 数量，每条 item 恰好一个 result，itemIndex 从 0 连续不缺；
-- level="element" 时 elementIndex 必须是输入 elements 里真实存在的 index，page 填该元素的 page 值；level="global" 时 elementIndex 必须为 null、page 填空字符串；
-- 只输出 JSON，不要解释。`;
+// 提示词指纹：改规则即让拆条缓存失效，避免用旧结果
+function promptHash(name, projectId) {
+  return crypto.createHash('md5').update(loadPrompt(name, projectId)).digest('hex').slice(0, 10);
+}
 
-function buildSplitPrompt(prdText) {
-  return '请将以下 PRD 拆成批注条目。\n\n' + prdText.slice(0, 60000);
+// 把实际扫到的页面名注入归位提示词，避免写死某个项目的页面清单
+function pagesFromElements(elements) {
+  const seen = {};
+  const out = [];
+  (elements || []).forEach(function (el) {
+    const p = (el && el.page) || '';
+    if (!p || seen[p]) return;
+    seen[p] = true; out.push(p);
+  });
+  return out.length ? out.join(' / ') : '（扫描结果未标注页面，请只依据 section 判断）';
 }
 
 async function handleApi(req, res, pathname, query) {
@@ -1029,23 +1029,28 @@ async function handleApi(req, res, pathname, query) {
     const modelKey = body.model || DEFAULT_MODEL_KEY;
     // 复用缓存：已有「新格式」拆条结果（含 rule 字段）且未强制重拆时直接返回
     const cachePath = path.join(projectDir(id), 'prd.items.json');
+    const cacheMetaPath = path.join(projectDir(id), 'prd.items.meta.json');
+    let pHash = '';
+    try { pHash = promptHash('split', id); } catch (e) { return sendJson(res, 500, { error: e.message }); }
     if (!body.force && fs.existsSync(cachePath)) {
       const cached = readJson(cachePath, []);
-      if (Array.isArray(cached) && cached.length && cached[0].rule !== undefined) {
-        return sendJson(res, 200, { items: cached, cached: true });
+      const cmeta = readJson(cacheMetaPath, {});
+      if (Array.isArray(cached) && cached.length && cached[0].rule !== undefined && cmeta.promptHash === pHash) {
+        return sendJson(res, 200, { items: cached, cached: true, promptHash: pHash });
       }
     }
     try {
       const raw = await callDeepSeek(modelKey, [
-        { role: 'system', content: SPLIT_SYSTEM },
-        { role: 'user', content: buildSplitPrompt(prdText) }
+        { role: 'system', content: loadPrompt('split', id) },
+        { role: 'user', content: prdText.slice(0, 60000) }
       ], { json: true, max_tokens: 32768 });
       const parsed = extractJson(raw);
       if (!parsed || !Array.isArray(parsed.items)) {
         return sendJson(res, 500, { error: '拆条结果解析失败', raw: String(raw).slice(0, 500) });
       }
-      writeJson(path.join(projectDir(id), 'prd.items.json'), parsed.items);
-      return sendJson(res, 200, { items: parsed.items });
+      writeJson(cachePath, parsed.items);
+      writeJson(cacheMetaPath, { promptHash: pHash, model: modelKey, count: parsed.items.length, at: Date.now() });
+      return sendJson(res, 200, { items: parsed.items, promptHash: pHash });
     } catch (e) {
       return sendJson(res, 500, { error: e.message });
     }
@@ -1064,11 +1069,13 @@ async function handleApi(req, res, pathname, query) {
       index: i, type: it.type, title: it.title, content: it.content, keywords: it.keywords || []
     }));
     const elementsInput = elements.map((el, i) => ({
-      index: i, tag: el.tag, text: el.text, placeholder: el.placeholder
+      index: i, tag: el.tag, text: el.text, own: el.own || '',
+      kids: el.kids == null ? 0 : el.kids, area: el.area == null ? 0 : el.area,
+      placeholder: el.placeholder
     }));
     try {
       const raw = await callDeepSeek(modelKey, [
-        { role: 'system', content: ALIGN_SYSTEM },
+        { role: 'system', content: loadPrompt('align', id) },
         { role: 'user', content: JSON.stringify({ items: itemsInput, elements: elementsInput }) }
       ], { json: true, max_tokens: 8192 });
       const parsed = extractJson(raw);
@@ -1103,11 +1110,13 @@ async function handleApi(req, res, pathname, query) {
       keywords: it.keywords || []
     }));
     const elementsInput = elements.map((el, i) => ({
-      index: i, tag: el.tag, text: el.text, placeholder: el.placeholder, section: el.section || '', page: el.page || ''
+      index: i, tag: el.tag, text: el.text, own: el.own || '',
+      kids: el.kids == null ? 0 : el.kids, area: el.area == null ? 0 : el.area,
+      placeholder: el.placeholder, section: el.section || '', page: el.page || ''
     }));
     try {
       const raw = await callDeepSeek(modelKey, [
-        { role: 'system', content: ALIGN_ALL_SYSTEM },
+        { role: 'system', content: loadPrompt('align-all', id, { PAGES: pagesFromElements(elements) }) },
         { role: 'user', content: JSON.stringify({ items: itemsInput, elements: elementsInput }) }
       ], { json: true, max_tokens: 24576 });
       const parsed = extractJson(raw);
