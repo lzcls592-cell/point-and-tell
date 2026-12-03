@@ -1,0 +1,13 @@
+node_modules/
+data/
+.env
+.DS_Store
+
+# 旧的 cp 手工备份，改由 git 管理后不再新增
+.backup/
+
+# 日志
+*.log
+
+# 开发期验证截图（CDP 出图，只做临时核对，不进版本库）
+.shots/

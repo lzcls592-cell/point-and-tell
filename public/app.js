@@ -1,0 +1,1124 @@
+'use strict';
+
+const ANNO_TYPES = {
+  field: { label: '字段规则', color: '#E86A80' },
+  interaction: { label: '交互行为', color: '#8B7FD4' },
+  state: { label: '异常态/状态', color: '#3E9B88' },
+  metric: { label: '数据口径', color: '#F2A65A' },
+  permission: { label: '权限可见', color: '#D4526A' },
+  version: { label: '版本关联', color: '#9A90A6' }
+};
+
+let currentId = null;
+let annotations = [];
+let currentType = 'field';
+let editingId = null;
+let pendingSel = null;
+let currentFilter = '';
+let pickOn = false;
+
+let currentModel = 'flash';
+let splitItems = [];
+let scannedElements = [];
+let alignMatches = [];
+
+const $ = (id) => document.getElementById(id);
+const frame = $('proto-frame');
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  if (r.status >= 400) {
+    const body = await r.json().catch(() => ({}));
+    throw new Error(body.error || ('HTTP ' + r.status));
+  }
+  return r;
+}
+function postToFrame(d) {
+  if (frame.contentWindow) frame.contentWindow.postMessage(d, '*');
+}
+
+/* ---------- 项目 ---------- */
+async function loadProjects() {
+  const list = await (await api('/api/projects')).json();
+  const box = $('project-list');
+  box.innerHTML = '';
+  list.forEach((m) => {
+    const div = document.createElement('div');
+    div.className = 'project-item' + (m.id === currentId ? ' active' : '');
+    div.innerHTML =
+      '<div class="p-name"></div>' +
+      '<button class="p-rename" type="button" title="重命名" aria-label="重命名项目">' +
+      '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M11.2 2.3l2.5 2.5L5 13.5l-3.3.8.8-3.3z"/><path d="M9.9 3.6l2.5 2.5"/></svg>' +
+      '</button>' +
+      '<div class="p-meta"></div>';
+    div.querySelector('.p-name').textContent = m.name;
+    const flags = [];
+    if (m.hasPrototype) flags.push('原型');
+    if (m.hasPrd) flags.push('PRD');
+    div.querySelector('.p-meta').textContent =
+      (flags.length ? flags.join(' · ') : '空项目') +
+      ' · ' + new Date(m.updatedAt).toLocaleString('zh-CN');
+
+    const btn = div.querySelector('.p-rename');
+    btn.onclick = (e) => { e.stopPropagation(); startRename(div, m); };
+
+    div.onclick = () => { if (!div.classList.contains('renaming')) selectProject(m.id); };
+    div.ondblclick = (e) => { e.preventDefault(); startRename(div, m); };
+    box.appendChild(div);
+  });
+}
+
+/* 就地重命名：Enter 保存 / Esc 取消 / 失焦保存 */
+function startRename(div, m) {
+  if (div.classList.contains('renaming')) return;
+  div.classList.add('renaming');
+
+  const nameEl = div.querySelector('.p-name');
+  const input = document.createElement('input');
+  input.className = 'rename-input';
+  input.type = 'text';
+  input.maxLength = 80;
+  input.value = m.name;
+  nameEl.replaceWith(input);
+  input.focus();
+  input.select();
+
+  let settled = false;
+  const finish = async (save) => {
+    if (settled) return;
+    settled = true;
+    const val = input.value.replace(/\s+/g, ' ').trim();
+    if (save && val && val !== m.name) {
+      try {
+        await api('/api/projects/' + m.id, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: val })
+        });
+        if (m.id === currentId) $('project-title').textContent = val;
+      } catch (err) {
+        alert('重命名失败：' + err.message);
+      }
+    }
+    await loadProjects();
+  };
+
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  };
+  input.onclick = (e) => e.stopPropagation();
+  input.ondblclick = (e) => e.stopPropagation();
+  input.onblur = () => finish(true);
+  input.onpaste = (e) => e.stopPropagation();
+}
+async function selectProject(id) {
+  if (groupCtx) closeModal();
+  currentId = id;
+  annotations = [];
+  splitItems = []; scannedElements = []; alignMatches = [];
+  $('btn-ai-align').disabled = true;
+  $('ai-status').textContent = '请先保存 PRD，再拆条';
+  const d = await (await api('/api/projects/' + id)).json();
+  annotations = d.annotations || [];
+  $('project-title').textContent = d.meta.name;
+  $('btn-add-anno').disabled = !d.meta.hasPrototype;
+  $('proto-hint').textContent = d.meta.hasPrototype ? '原型已加载' : '尚未上传原型';
+  await loadProjects();
+  await loadProtoFrame();
+  await loadPrd();
+  // 恢复已落盘的拆条结果：刷新/重进项目后不必重新拆、也不浪费 AI 调用
+  try {
+    const r = await api('/api/projects/' + id + '/ai/items');
+    const d = await r.json();
+    if (d.items && d.items.length) {
+      splitItems = d.items;
+      alignMatches = [];
+      $('btn-ai-align').disabled = false;
+      $('ai-status').textContent = '已恢复 ' + splitItems.length + ' 条拆条，可扫描对齐';
+      renderAlignQueue();
+    }
+  } catch (e) { /* 无缓存时静默 */ }
+  renderList();
+  switchTab('proto');
+}
+
+async function loadProtoFrame() {
+  if (!currentId) return;
+  const r = await api('/api/projects/' + currentId + '/prototype');
+  if (r.status === 404) {
+    frame.removeAttribute('src');
+    $('proto-hint').textContent = '尚未上传原型';
+    $('btn-add-anno').disabled = true;
+    return;
+  }
+  // 用 http URL 加载而非 srcdoc：srcdoc 文档 origin 是 about:srcdoc，
+  // Vue Router 的 history.replaceState 会抛 SecurityError，导致路由渲染失败、
+  // 元素扫描只能扫到骨架。frame 端点由服务端注入批注引擎（最后一个 </body> 前）。
+  const url = '/api/projects/' + currentId + '/prototype/frame?t=' + Date.now();
+  if (frame.getAttribute('src') !== url) frame.src = url;
+  $('btn-add-anno').disabled = false;
+  setPicking(false);   // 重新加载后 iframe 状态已重置，按钮跟着复位
+}
+frame.addEventListener('load', () => {
+  if (currentId) postToFrame({ type: 'anno:load', annotations });
+});
+
+/* ---------- PRD ---------- */
+async function loadPrd() {
+  if (!currentId) return;
+  const r = await api('/api/projects/' + currentId + '/prd');
+  if (r.status === 404) { $('prd-editor').value = ''; return; }
+  const d = await r.json();
+  $('prd-editor').value = d.content || '';
+  if (d.meta && d.meta.feishuUrl) {
+    $('feishu-url').value = d.meta.feishuUrl;
+  }
+}
+
+/* ---------- 批注 ---------- */
+function postFrameLoad() { postToFrame({ type: 'anno:load', annotations }); }
+async function saveAnnotations() {
+  await api('/api/projects/' + currentId + '/annotations', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ annotations })
+  });
+  renderList();
+  postFrameLoad();
+}
+function renderTypeGrid() {
+  const grid = $('type-grid');
+  grid.innerHTML = '';
+  Object.keys(ANNO_TYPES).forEach((k) => {
+    const d = document.createElement('div');
+    d.className = 'type-opt' + (k === currentType ? ' active' : '');
+    d.textContent = ANNO_TYPES[k].label;
+    d.onclick = () => {
+      currentType = k;
+      renderTypeGrid();
+    };
+    grid.appendChild(d);
+  });
+}
+/* ---------- 弹窗：单条 / 聚合双栏 ---------- */
+let groupCtx = null;   // { gno, ids:[], cur, filter }
+let groupOpen = {};    // 列表页组折叠状态，key = page|selector
+let saveTimer = null;
+
+function annoNo(id) {
+  const i = annotations.findIndex((x) => x.id === id);
+  return i < 0 ? '' : 'B-' + String(i + 1).padStart(3, '0');
+}
+// 分组函数须与 annotator.js / server.js 的实现保持一致（三处无法共享代码）
+function buildGroups(list) {
+  const order = [];
+  const map = {};
+  list.forEach((a) => {
+    const key = (a.page || '') + '|' + (a.selector || '');
+    if (!map[key]) {
+      map[key] = { key, page: a.page || '', selector: a.selector || '', items: [] };
+      order.push(map[key]);
+    }
+    map[key].items.push(a);
+  });
+  order.forEach((g, i) => {
+    g.gno = String(i + 1).padStart(2, '0');
+    g.count = g.items.length;
+  });
+  return order;
+}
+
+function currentAnno() {
+  if (!groupCtx) return null;
+  return annotations.find((x) => x.id === groupCtx.cur) || null;
+}
+
+function fillEditor(a) {
+  if (!a) return;
+  currentType = a.type || 'field';
+  $('ann-title').value = a.title || '';
+  $('ann-rule').value = a.rule || a.content || '';
+  $('ann-exception').value = a.exception || '';
+  $('ann-acceptance').value = a.acceptance || '';
+  $('ann-prdref').value = a.prdRef || '';
+  renderTypeGrid();
+}
+
+function readEditor() {
+  return {
+    type: currentType,
+    title: $('ann-title').value.trim(),
+    rule: $('ann-rule').value.trim(),
+    exception: $('ann-exception').value.trim(),
+    acceptance: $('ann-acceptance').value.trim(),
+    prdRef: $('ann-prdref').value.trim()
+  };
+}
+
+function scheduleSave(immediate) {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  if (immediate) return saveAnnotations();
+  saveTimer = setTimeout(() => { saveTimer = null; saveAnnotations(); }, 400);
+}
+
+// 把编辑区内容写回当前条；返回是否有改动
+function flushCurrent() {
+  if (!groupCtx) return false;
+  const a = currentAnno();
+  if (!a) return false;
+  const v = readEditor();
+  const same = a.type === v.type && (a.title || '') === v.title &&
+    (a.rule || a.content || '') === v.rule && (a.exception || '') === v.exception &&
+    (a.acceptance || '') === v.acceptance && (a.prdRef || '') === v.prdRef;
+  if (same) return false;
+  a.type = v.type;
+  a.title = v.title;
+  a.rule = v.rule;
+  a.exception = v.exception;
+  a.acceptance = v.acceptance;
+  a.prdRef = v.prdRef;
+  a.updatedAt = Date.now();
+  scheduleSave();
+  renderGroupList();
+  $('modal-title').textContent = a.title || '（无标题）';
+  return true;
+}
+
+function updateSaveLabel() {
+  const btn = $('btn-anno-save');
+  if (!groupCtx) { btn.textContent = '保存'; return; }
+  const i = groupCtx.ids.indexOf(groupCtx.cur);
+  btn.textContent = i < groupCtx.ids.length - 1 ? '保存并下一条' : '保存并关闭';
+}
+
+function renderGroupList() {
+  if (!groupCtx) return;
+  const items = groupCtx.ids.map((id) => annotations.find((x) => x.id === id)).filter(Boolean);
+
+  const chips = $('g-chips');
+  chips.innerHTML = '';
+  const counts = {};
+  items.forEach((a) => { counts[a.type || ''] = (counts[a.type || ''] || 0) + 1; });
+  const mkChip = (key, label, n) => {
+    const c = document.createElement('button');
+    c.className = 'g-chip' + ((groupCtx.filter || '') === key ? ' active' : '');
+    c.textContent = label + ' ' + n;
+    c.onclick = () => { groupCtx.filter = key; renderGroupList(); };
+    chips.appendChild(c);
+  };
+  mkChip('', '全部', items.length);
+  Object.keys(counts).forEach((k) => {
+    const t = ANNO_TYPES[k] || { label: k || '未分类' };
+    mkChip(k, t.label.replace('异常态/状态', '异常'), counts[k]);
+  });
+
+  const box = $('g-items');
+  box.innerHTML = '';
+  const shown = items.filter((a) => !groupCtx.filter || (a.type || '') === groupCtx.filter);
+  if (!shown.length) box.innerHTML = '<div class="g-empty">该类型下暂无</div>';
+  shown.forEach((a) => {
+    const d = document.createElement('div');
+    d.className = 'g-item' + (a.id === groupCtx.cur ? ' active' : '');
+    d.dataset.type = a.type || '';
+    d.innerHTML = '<span class="g-no"></span><span class="g-dot"></span><div class="g-title"></div>';
+    d.querySelector('.g-no').textContent = annoNo(a.id);
+    d.querySelector('.g-title').textContent = a.title || '（无标题）';
+    d.onclick = () => selectGroupItem(a.id);
+    box.appendChild(d);
+  });
+}
+
+function selectGroupItem(id) {
+  if (!groupCtx || groupCtx.cur === id) return;
+  flushCurrent();
+  groupCtx.cur = id;
+  editingId = id;
+  const a = currentAnno();
+  fillEditor(a);
+  $('modal-title').textContent = (a && a.title) || '（无标题）';
+  renderGroupList();
+  updateSaveLabel();
+}
+
+function openSingle(a) {
+  groupCtx = null;
+  $('modal').classList.remove('group-mode');
+  $('modal-gno').textContent = '';
+  $('modal-meta').textContent = '';
+  $('g-chips').innerHTML = '';
+  $('g-items').innerHTML = '';
+  editingId = a ? a.id : null;
+  $('btn-anno-del').style.display = a ? '' : 'none';
+  $('btn-anno-add-here').style.display = 'none';
+  if (!a) {
+    currentType = 'field';
+    $('modal-title').textContent = '添加批注';
+    ['ann-title', 'ann-rule', 'ann-exception', 'ann-acceptance', 'ann-prdref']
+      .forEach((k) => { $(k).value = ''; });
+  } else {
+    $('modal-title').textContent = '编辑批注';
+    fillEditor(a);
+  }
+  renderTypeGrid();
+  updateSaveLabel();
+  $('modal-mask').style.display = 'flex';
+  $('modal-mask').classList.add('show');
+}
+
+function openGroup(gno, ids, focusId) {
+  const items = (ids || []).map((id) => annotations.find((x) => x.id === id)).filter(Boolean);
+  if (!items.length) return;
+  if (items.length === 1) { openSingle(items[0]); return; }
+  groupCtx = {
+    gno: gno || '',
+    ids: items.map((x) => x.id),
+    cur: (focusId && items.some((x) => x.id === focusId)) ? focusId : items[0].id,
+    filter: ''
+  };
+  editingId = groupCtx.cur;
+  const first = items[0];
+  $('modal').classList.add('group-mode');
+  $('modal-gno').textContent = groupCtx.gno + '·' + items.length;
+  $('modal-meta').textContent = first.page || '';
+  $('modal-meta').title = first.selector || '';
+  $('modal-title').textContent = first.title || '（无标题）';
+  $('btn-anno-del').style.display = '';
+  $('btn-anno-add-here').style.display = '';
+  fillEditor(currentAnno());
+  renderGroupList();
+  updateSaveLabel();
+  $('modal-mask').style.display = 'flex';
+  $('modal-mask').classList.add('show');
+}
+
+function openModal(mode, a) {
+  openSingle(mode === 'edit' && a ? a : null);
+}
+
+function closeModal() {
+  const dirty = groupCtx ? flushCurrent() : false;
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  if (dirty) saveAnnotations();
+  $('modal-mask').style.display = 'none';
+  $('modal-mask').classList.remove('show');
+  $('modal').classList.remove('group-mode');
+  editingId = null;
+  pendingSel = null;
+  groupCtx = null;
+  renderList();
+}
+
+// 在本组同一个控件下新增一条
+function addAnnotationHere() {
+  if (!groupCtx) return;
+  const first = currentAnno() || annotations.find((x) => x.id === groupCtx.ids[0]);
+  if (!first) return;
+  const na = {
+    id: 'a' + Math.random().toString(36).slice(2, 9),
+    level: 'element',
+    selector: first.selector,
+    selectors: first.selectors,
+    page: first.page,
+    type: 'field', title: '', rule: '', exception: '', acceptance: '', prdRef: '',
+    createdAt: Date.now(), updatedAt: Date.now()
+  };
+  annotations.push(na);
+  groupCtx.ids.push(na.id);
+  groupCtx.cur = na.id;
+  groupCtx.filter = '';
+  editingId = na.id;
+  $('modal-gno').textContent = groupCtx.gno + '·' + groupCtx.ids.length;
+  fillEditor(na);
+  renderGroupList();
+  updateSaveLabel();
+  $('ann-title').focus();
+  scheduleSave();
+}
+
+async function saveAnnotation() {
+  if (groupCtx) {
+    flushCurrent();
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    await saveAnnotations();
+    const i = groupCtx.ids.indexOf(groupCtx.cur);
+    if (i >= 0 && i < groupCtx.ids.length - 1) selectGroupItem(groupCtx.ids[i + 1]);
+    else closeModal();
+    return;
+  }
+  const v = readEditor();
+  if (!v.title && !v.rule && !v.exception && !v.acceptance) { alert('标题和规则至少填一项'); return; }
+  if (editingId) {
+    const a = annotations.find((x) => x.id === editingId);
+    if (a) {
+      a.type = v.type; a.title = v.title;
+      a.rule = v.rule; a.exception = v.exception; a.acceptance = v.acceptance;
+      a.prdRef = v.prdRef;
+      a.updatedAt = Date.now();
+    }
+  } else {
+    if (!pendingSel) { alert('尚未选择原型元素，请点「＋ 添加批注」后在原型上点选'); return; }
+    annotations.push({
+      id: 'a' + Math.random().toString(36).slice(2, 9),
+      level: 'element',
+      selector: pendingSel.selector,
+      selectors: pendingSel.selectors,
+      type: v.type, title: v.title, rule: v.rule,
+      exception: v.exception, acceptance: v.acceptance, prdRef: v.prdRef,
+      createdAt: Date.now(), updatedAt: Date.now()
+    });
+  }
+  await saveAnnotations();
+  closeModal();
+  if (window.annoSparkle) window.annoSparkle($('btn-add-anno'), 3);
+}
+
+async function deleteCurrentAnnotation() {
+  const id = groupCtx ? groupCtx.cur : editingId;
+  if (!id) return;
+  const a = annotations.find((x) => x.id === id);
+  if (!confirm('删除这条批注？' + (a && a.title ? '\n' + a.title : ''))) return;
+  const ctx = groupCtx;
+  const idx = ctx ? ctx.ids.indexOf(id) : -1;
+  annotations = annotations.filter((x) => x.id !== id);
+  if (!ctx) {
+    await saveAnnotations();
+    closeModal();
+    return;
+  }
+  ctx.ids = ctx.ids.filter((x) => x !== id);
+  if (!ctx.ids.length) { await saveAnnotations(); closeModal(); return; }
+  if (ctx.ids.length === 1) {
+    const last = annotations.find((x) => x.id === ctx.ids[0]);
+    await saveAnnotations();
+    closeModal();
+    if (last) openSingle(last);
+    return;
+  }
+  ctx.cur = ctx.ids[Math.min(idx, ctx.ids.length - 1)];
+  editingId = ctx.cur;
+  $('modal-gno').textContent = ctx.gno + '·' + ctx.ids.length;
+  fillEditor(currentAnno());
+  renderGroupList();
+  updateSaveLabel();
+  await saveAnnotations();
+}
+function annCard(a, gno) {
+  const t = ANNO_TYPES[a.type] || { label: a.type || '未分类', color: '#888780' };
+  const card = document.createElement('div');
+  card.className = 'ann-card';
+  card.innerHTML =
+    '<div class="ann-head">' +
+    '<span class="ann-gno"></span>' +
+    '<span class="ann-no"></span>' +
+    '<span class="ann-tag"></span>' +
+    '<span class="ann-title"></span>' +
+    '</div>' +
+    '<div class="ann-body"></div>' +
+    '<div class="ann-ref"></div>' +
+    '<div class="ann-actions">' +
+    '<button class="a-locate">定位</button>' +
+    '<button class="a-edit">编辑</button>' +
+    '<button class="a-del">删除</button>' +
+    '</div>';
+  const gnoEl = card.querySelector('.ann-gno');
+  if (gno) gnoEl.textContent = gno; else gnoEl.remove();
+  card.querySelector('.ann-no').textContent = annoNo(a.id);
+  const tag = card.querySelector('.ann-tag');
+  tag.textContent = t.label;
+  tag.dataset.type = a.type || '';
+  card.querySelector('.ann-title').textContent = a.title || '（无标题）';
+  const body = card.querySelector('.ann-body');
+  body.textContent = '';
+  const segs = [
+    ['规则', a.rule || a.content || ''],
+    ['异常态', a.exception || ''],
+    ['验收点', a.acceptance || '']
+  ];
+  segs.forEach(([label, val]) => {
+    if (!val) return;
+    const line = document.createElement('div');
+    line.innerHTML = '<b>' + label + '：</b>';
+    line.appendChild(document.createTextNode(val));
+    body.appendChild(line);
+  });
+  card.querySelector('.ann-ref').textContent = a.prdRef ? ('来源：' + a.prdRef) : '';
+  card.querySelector('.a-locate').onclick = () => { switchTab('proto'); postToFrame({ type: 'anno:highlight', id: a.id }); };
+  card.querySelector('.a-edit').onclick = () => openModal('edit', a);
+  card.querySelector('.a-del').onclick = async () => {
+    if (!confirm('删除这条批注？' + (a.title ? '\n' + a.title : ''))) return;
+    annotations = annotations.filter((x) => x.id !== a.id);
+    await saveAnnotations();
+  };
+  return card;
+}
+
+// 同一控件有多条时：组头 + 紧凑行，点行进入双栏弹窗
+function groupBlock(g, items) {
+  const open = groupOpen[g.key] !== undefined ? groupOpen[g.key] : g.count <= 3;
+  const el = document.createElement('div');
+  el.className = 'g-block';
+  const head = document.createElement('div');
+  head.className = 'g-block-head';
+  head.innerHTML = '<span class="g-gno"></span><span class="g-count"></span>' +
+    '<span class="g-page"></span><span class="g-toggle"></span>';
+  head.querySelector('.g-gno').textContent = g.gno;
+  head.querySelector('.g-count').textContent = items.length + ' 条';
+  head.querySelector('.g-page').textContent = g.page || '';
+  head.querySelector('.g-toggle').textContent = open ? '收起' : '展开';
+  head.onclick = () => { groupOpen[g.key] = !open; renderList(); };
+  el.appendChild(head);
+  if (!open) return el;
+  const rows = document.createElement('div');
+  rows.className = 'g-rows';
+  items.forEach((a) => {
+    const r = document.createElement('div');
+    r.className = 'g-row';
+    r.dataset.type = a.type || '';
+    r.innerHTML = '<span class="ann-no"></span><span class="g-dot"></span><span class="ann-title"></span>';
+    r.querySelector('.ann-no').textContent = annoNo(a.id);
+    r.querySelector('.ann-title').textContent = a.title || '（无标题）';
+    r.title = (ANNO_TYPES[a.type] ? ANNO_TYPES[a.type].label + ' · ' : '') +
+      (a.title || '') + (a.prdRef ? '\nPRD ' + a.prdRef : '');
+    r.onclick = () => openGroup(g.gno, g.items.map((x) => x.id), a.id);
+    rows.appendChild(r);
+  });
+  el.appendChild(rows);
+  return el;
+}
+
+function renderList() {
+  const box = $('list-container');
+  const stat = $('list-stat');
+  if (!annotations.length) {
+    if (stat) stat.textContent = '';
+    box.innerHTML = '<div class="empty-hint">暂无批注</div>';
+    return;
+  }
+  const placed = annotations.filter((a) => a.level !== 'global' && a.selector);
+  const loose = annotations.filter((a) => a.level === 'global' || !a.selector);
+  const groups = buildGroups(placed);
+  const hit = (a) => !currentFilter || a.type === currentFilter;
+  if (stat) stat.textContent = groups.length + ' 个控件 · ' + annotations.length + ' 条规则';
+  box.innerHTML = '';
+  let shown = 0;
+  groups.forEach((g) => {
+    const items = g.items.filter(hit);
+    if (!items.length) return;
+    shown += items.length;
+    box.appendChild(g.count === 1 ? annCard(items[0], g.gno) : groupBlock(g, items));
+  });
+  loose.filter(hit).forEach((a) => { shown++; box.appendChild(annCard(a)); });
+  if (!shown) box.innerHTML = '<div class="empty-hint">当前筛选无结果</div>';
+}
+
+/* ---------- AI 工作流 ---------- */
+async function loadConfig() {
+  try {
+    const c = await (await api('/api/config')).json();
+    currentModel = c.defaultModel || 'flash';
+    const sel = $('model-select');
+    sel.innerHTML = '';
+    c.models.forEach((m) => {
+      const o = document.createElement('option');
+      o.value = m.key;
+      o.textContent = m.label;
+      sel.appendChild(o);
+    });
+    sel.value = currentModel;
+    if (!c.hasKey) $('ai-status').textContent = '未配置 DeepSeek API key，AI 功能不可用';
+  } catch (e) {
+    console.error('加载配置失败', e);
+  }
+}
+
+async function fetchPrd() {
+  if (!currentId) { alert('先选择一个项目'); return; }
+  const url = $('feishu-url').value.trim();
+  if (!url) { alert('先粘贴飞书链接'); return; }
+  const btn = $('btn-fetch-prd');
+  btn.disabled = true; btn.textContent = '拉取中…';
+  try {
+    const r = await api('/api/projects/' + currentId + '/prd/fetch', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+    const d = await r.json();
+    await loadPrd();
+    splitItems = []; scannedElements = []; alignMatches = [];
+    $('btn-ai-align').disabled = true;
+    $('ai-status').textContent = 'PRD 已拉取（' + d.length + ' 字符），可拆条';
+    await loadProjects();
+    alert('PRD 拉取成功，正文 + 嵌入表格已合并');
+  } catch (e) {
+    alert('飞书拉取失败：' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '从飞书拉取';
+  }
+}
+
+async function aiSplit() {
+  if (!currentId) { alert('先选择一个项目'); return; }
+  const btn = $('btn-ai-split');
+  btn.disabled = true;
+  $('ai-status').textContent = '拆条中…（' + currentModel + '）';
+  try {
+    const r = await api('/api/projects/' + currentId + '/ai/split', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: currentModel })
+    });
+    const d = await r.json();
+    splitItems = d.items || [];
+    scannedElements = []; alignMatches = [];
+    $('ai-status').textContent = '已拆 ' + splitItems.length + ' 条，可扫描对齐';
+    $('btn-ai-align').disabled = false;
+    renderAlignQueue();
+  } catch (e) {
+    $('ai-status').textContent = '拆条失败：' + e.message;
+    alert('拆条失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+let scanTimer = null;
+let scanRetry = 0;
+function aiScanAlign() {
+  if (!splitItems.length) { alert('先拆条'); return; }
+  if (!currentId) { alert('先选择一个项目'); return; }
+  switchTab('proto');
+  $('ai-status').textContent = '扫描原型元素中…';
+  scanRetry = 0;
+  // 延迟 1.5s 再扫，给 Vue 等动态框架渲染时间；太早扫只能拿到骨架
+  setTimeout(() => postToFrame({ type: 'anno:scan' }), 1500);
+  // 超时兜底：12 秒内 iframe 没回消息，说明脚本没就绪，明确提示而非无限转圈
+  clearTimeout(scanTimer);
+  scanTimer = setTimeout(() => {
+    if ($('ai-status').textContent.includes('扫描原型元素中')) {
+      $('ai-status').textContent = '扫描超时：原型脚本未就绪，请点原型页「刷新原型」后重试';
+    }
+  }, 12000);
+}
+
+async function doAlign(elements) {
+  // 元素太少说明 Vue 还没渲染完，自动延迟重试一次
+  if (elements.length < 5 && scanRetry < 1) {
+    scanRetry++;
+    $('ai-status').textContent = '元素偏少，等待原型渲染后重试扫描…';
+    setTimeout(() => postToFrame({ type: 'anno:scan' }), 2000);
+    return;
+  }
+  clearTimeout(scanTimer);
+  scannedElements = elements;
+  $('ai-status').textContent = '已扫 ' + elements.length + ' 个元素，AI 对齐中…';
+  try {
+    const r = await api('/api/projects/' + currentId + '/ai/align', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: splitItems, elements, model: currentModel })
+    });
+    const d = await r.json();
+    alignMatches = (d.matches || []).map((m) => ({ ...m, confirmed: false, ignored: false }));
+    $('ai-status').textContent = '对齐完成：' + alignMatches.length + ' 条建议，请逐条确认';
+    switchTab('ai');
+    renderAlignQueue();
+  } catch (e) {
+    $('ai-status').textContent = '对齐失败：' + e.message;
+    alert('对齐失败：' + e.message);
+  }
+}
+
+function renderAlignQueue() {
+  const box = $('ai-queue');
+  const active = alignMatches.filter((m) => !m.confirmed && !m.ignored);
+  if (!active.length) {
+    const remain = alignMatches.filter((m) => m.confirmed).length;
+    if (alignMatches.length) {
+      box.innerHTML = '<div class="empty-hint">已确认 ' + remain + ' 条' + (remain ? '' : '') + '，全部处理完毕。可在「批注清单」查看</div>';
+    } else if (splitItems.length) {
+      box.innerHTML = '<div class="empty-hint">已拆 ' + splitItems.length + ' 条，点「② 扫描元素 + AI 对齐」开始</div>';
+    } else {
+      box.innerHTML = '<div class="empty-hint">拆条后点「② 扫描元素 + AI 对齐」，结果在这里逐条确认</div>';
+    }
+    return;
+  }
+  box.innerHTML = '';
+  alignMatches.forEach((m, i) => {
+    if (m.confirmed || m.ignored) return;
+    const item = splitItems[m.itemIndex];
+    const el = scannedElements[m.elementIndex];
+    if (!item || !el) return;
+    const t = ANNO_TYPES[item.type] || { label: item.type || '未分类', color: '#888780' };
+    const key = (item.ref || '') + '|' + (item.type || 'field');
+    const exists = annotations.some((a) => ((a.prdRef || '') + '|' + (a.type || '')) === key);
+    const card = document.createElement('div');
+    card.className = 'align-card';
+    card.innerHTML =
+      '<div class="align-head">' +
+      '<span class="align-tag"></span>' +
+      '<span class="align-title"></span>' +
+      '<span class="align-bound"></span>' +
+      '<span class="align-conf"></span>' +
+      '</div>' +
+      '<div class="align-content"></div>' +
+      '<div class="align-target"><b></b><span class="align-elem"></span></div>' +
+      '<div class="align-reason"></div>' +
+      '<div class="align-actions">' +
+      '<button class="align-ok"></button>' +
+      '<button class="align-skip">忽略</button>' +
+      '</div>';
+    const tag = card.querySelector('.align-tag');
+    tag.textContent = t.label;
+    tag.dataset.type = item.type || '';
+    card.querySelector('.align-title').textContent = item.title || '（无标题）';
+    if (exists) {
+      const b = card.querySelector('.align-bound');
+      b.textContent = '已绑定·确认将覆盖';
+      card.querySelector('.align-ok').textContent = '确认覆盖';
+    } else {
+      card.querySelector('.align-ok').textContent = '确认绑定';
+    }
+    card.querySelector('.align-conf').textContent = Math.round((m.confidence || 0) * 100) + '%';
+    card.querySelector('.align-content').textContent = item.content || '';
+    card.querySelector('.align-target b').textContent = '<' + el.tag + '>';
+    card.querySelector('.align-elem').textContent = (el.text || el.placeholder || '').slice(0, 40);
+    card.querySelector('.align-reason').textContent = '匹配依据：' + (m.reason || '');
+    card.querySelector('.align-ok').onclick = () => confirmMatch(i);
+    card.querySelector('.align-skip').onclick = () => { alignMatches[i].ignored = true; renderAlignQueue(); };
+    box.appendChild(card);
+  });
+}
+
+async function confirmMatch(i) {
+  const m = alignMatches[i];
+  const item = splitItems[m.itemIndex];
+  const el = scannedElements[m.elementIndex];
+  if (!item || !el) return;
+  // 稳定 key：prdRef + type，用于增量更新去重
+  const key = (item.ref || '') + '|' + (item.type || 'field');
+  const existing = annotations.find((a) => ((a.prdRef || '') + '|' + (a.type || '')) === key);
+  if (existing) {
+    existing.selector = el.selector;
+    existing.selectors = el.selectors || [el.selector];
+    if (item.title) existing.title = item.title;
+    if (item.content) existing.content = item.content;
+    existing.updatedAt = Date.now();
+  } else {
+    annotations.push({
+      id: 'a' + Math.random().toString(36).slice(2, 9),
+      selector: el.selector,
+      selectors: el.selectors || [el.selector],
+      type: item.type || 'field',
+      title: item.title || '',
+      content: item.content || '',
+      prdRef: item.ref || '',
+      createdAt: Date.now(), updatedAt: Date.now()
+    });
+  }
+  alignMatches[i].confirmed = true;
+  await saveAnnotations();
+  renderAlignQueue();
+}
+
+/* ---------- 一键生成批注稿 ---------- */
+let genScanResolver = null;
+
+function genStatus(text, step) {
+  $('gen-status').textContent = text;
+  if (step) {
+    const box = $('gen-steps');
+    const div = document.createElement('div');
+    div.className = 'gen-step';
+    div.textContent = text;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+// 等 iframe 扫描结果（带延迟 + 元素太少重试，应对 Vue 动态渲染）
+function genScanElements() {
+  return new Promise((resolve, reject) => {
+    let retry = 0;
+    let timer = null;
+    const attempt = () => {
+      genScanResolver = (elements) => {
+        clearTimeout(timer);
+        if (elements.length < 5 && retry < 1) {
+          retry++;
+          genStatus('元素偏少，等待原型渲染后重试扫描…', true);
+          setTimeout(attempt, 2000);
+          return;
+        }
+        genScanResolver = null;
+        resolve(elements);
+      };
+      postToFrame({ type: 'anno:scan-all' });
+      timer = setTimeout(() => {
+        if (genScanResolver) {
+          genScanResolver = null;
+          reject(new Error('扫描超时：原型未就绪，请点原型页「刷新原型」'));
+        }
+      }, 30000);
+    };
+    switchTab('proto');
+    setTimeout(attempt, 1500);
+  });
+}
+
+async function generateAll() {
+  const btn = $('btn-gen-all');
+  if (btn.disabled) return;
+  if (!currentId) { alert('先选择项目'); return; }
+  btn.disabled = true;
+  $('gen-steps').innerHTML = '';
+  try {
+    genStatus('第 1/4 步：拆条 PRD（三段式）…', true);
+    const sr = await api('/api/projects/' + currentId + '/ai/split', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: currentModel, force: true })
+    });
+    const sd = await sr.json();
+    const items = sd.items || [];
+    if (!items.length) throw new Error('拆条结果为空');
+    genStatus('拆出 ' + items.length + ' 条规则', true);
+
+    genStatus('第 2/4 步：扫描原型元素…', true);
+    const elements = await genScanElements();
+    genStatus('扫到 ' + elements.length + ' 个可交互元素', true);
+
+    genStatus('第 3/4 步：全量归位（绑元素 / 归全局规则）…', true);
+    const ar = await api('/api/projects/' + currentId + '/ai/align-all', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items, elements, model: currentModel })
+    });
+    const ad = await ar.json();
+    genStatus('归位完成：' + ad.element + ' 条元素批注 + ' + ad.global + ' 条全局规则', true);
+
+    genStatus('第 4/4 步：生成单文件批注稿…', true);
+    annotations = ad.annotations || annotations;
+    await download('/export/annotated', '原型批注稿.html');
+    genStatus('已生成 原型批注稿.html（下载完成）', true);
+    if (window.annoSparkle) window.annoSparkle(btn, 5);
+    if (window.annoPop) window.annoPop($('gen-status'));
+    await loadProjects();
+    renderList();
+  } catch (e) {
+    genStatus('失败：' + e.message, true);
+    alert('生成失败：' + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ---------- 导出 ---------- */
+async function download(path, filename) {
+  const r = await api('/api/projects/' + currentId + path);
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
+}
+
+/* ---------- tab ---------- */
+function switchTab(name) {
+  if (name !== 'proto' && pickOn) cancelPick();
+  document.querySelectorAll('#tabs .tab').forEach((t) => {
+    t.classList.toggle('active', t.dataset.tab === name);
+  });
+  document.querySelectorAll('.tab-pane').forEach((p) => {
+    p.classList.remove('active');
+  });
+  $('pane-' + name).classList.add('active');
+}
+
+/* ---------- 主题 ---------- */
+const THEME_KEY = 'annokit-theme';
+const THEME_MODES = ['system', 'light', 'dark'];
+const THEME_LABEL = { system: '跟随系统', light: '浅色', dark: '深色' };
+const THEME_ICON = {
+  system: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.2"/><path d="M8 2.2a5.8 5.8 0 0 1 0 11.6z" fill="currentColor"/></svg>',
+  light: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="3.1" stroke="currentColor" stroke-width="1.2"/><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.15 1.15M11.65 11.65l1.15 1.15M12.8 3.2l-1.15 1.15M4.35 11.65L3.2 12.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  dark: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.4 9.6A5.7 5.7 0 0 1 6.4 2.6a5.8 5.8 0 1 0 7 7z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>'
+};
+function getThemeMode() {
+  try { return localStorage.getItem(THEME_KEY) || 'system'; } catch (e) { return 'system'; }
+}
+function systemPrefersDark() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+function resolveTheme(mode) {
+  return (mode === 'dark' || (mode === 'system' && systemPrefersDark())) ? 'dark' : 'light';
+}
+function applyTheme(mode) {
+  const root = document.documentElement;
+  root.dataset.theme = resolveTheme(mode);
+  root.dataset.themeMode = mode;
+  const btn = $('btn-theme');
+  if (btn) {
+    btn.innerHTML = THEME_ICON[mode] || THEME_ICON.system;
+    btn.title = '主题：' + (THEME_LABEL[mode] || '跟随系统') + '（点击切换）';
+  }
+}
+function cycleTheme() {
+  const cur = getThemeMode();
+  const next = THEME_MODES[(THEME_MODES.indexOf(cur) + 1) % THEME_MODES.length];
+  try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+  applyTheme(next);
+}
+if (window.matchMedia) {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const onSysChange = () => { if (getThemeMode() === 'system') applyTheme('system'); };
+  if (mq.addEventListener) mq.addEventListener('change', onSysChange);
+  else if (mq.addListener) mq.addListener(onSysChange);
+}
+
+/* ---------- 事件绑定 ---------- */
+window.addEventListener('message', (ev) => {
+  const d = ev.data;
+  if (!d || !d.type) return;
+  if (d.type === 'anno:picked') {
+    setPicking(false);
+    pendingSel = { selector: d.selector, selectors: d.selectors };
+    openModal('add');
+    $('ann-title').value = d.text || '';
+  } else if (d.type === 'anno:cancel') {
+    setPicking(false);
+  } else if (d.type === 'anno:open-group') {
+    openGroup(d.gno, d.ids || []);
+  } else if (d.type === 'anno:open') {
+    const a = annotations.find((x) => x.id === d.id);
+    if (a) { switchTab('proto'); openModal('edit', a); }
+  } else if (d.type === 'anno:scanned') {
+    if (genScanResolver) { genScanResolver(d.elements || []); return; }
+    doAlign(d.elements || []);
+  } else if (d.type === 'anno:scanned-all') {
+    if (genScanResolver) { genScanResolver(d.elements || []); return; }
+  }
+});
+
+$('new-project').onclick = async () => {
+  const name = prompt('项目名称：');
+  if (!name) return;
+  const meta = await (await api('/api/projects', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name })
+  })).json();
+  await selectProject(meta.id);
+};
+
+$('btn-upload-proto').onclick = () => $('proto-file').click();
+$('proto-file').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f || !currentId) return;
+  const content = await f.text();
+  await api('/api/projects/' + currentId + '/prototype', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content, filename: f.name })
+  });
+  $('proto-hint').textContent = '原型已加载';
+  await loadProtoFrame();
+  e.target.value = '';
+};
+
+/* ---------- 点选元素：进入后随时可取消 ---------- */
+function setPicking(on) {
+  pickOn = on;
+  const btn = $('btn-add-anno');
+  btn.classList.toggle('primary', !on);
+  btn.classList.toggle('ghost', on);
+  btn.textContent = on ? '取消添加' : '＋ 添加批注';
+  $('pick-bar').classList.toggle('on', on);
+}
+function cancelPick() {
+  if (!pickOn) return;
+  setPicking(false);
+  postToFrame({ type: 'anno:cancel' });
+}
+
+$('btn-add-anno').onclick = () => {
+  if (pickOn) { cancelPick(); return; }
+  switchTab('proto');
+  postToFrame({ type: 'anno:pick' });
+  setPicking(true);
+};
+$('btn-pick-cancel').onclick = cancelPick;
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && pickOn) cancelPick();
+});
+$('btn-refresh').onclick = () => loadProtoFrame();
+
+document.querySelectorAll('#tabs .tab').forEach((t) => {
+  t.onclick = () => switchTab(t.dataset.tab);
+});
+
+document.querySelectorAll('.src-btn').forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll('.src-btn').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    const s = b.dataset.src;
+    $('prd-feishu').style.display = s === 'feishu' ? 'block' : 'none';
+    $('prd-editor').style.display = s === 'feishu' ? 'none' : 'block';
+    if (s === 'markdown') $('prd-md-file').click();
+  };
+});
+$('prd-md-file').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (f) $('prd-editor').value = await f.text();
+  e.target.value = '';
+};
+$('btn-save-prd').onclick = async () => {
+  if (!currentId) { alert('先选择一个项目'); return; }
+  const activeSrc = document.querySelector('.src-btn.active').dataset.src;
+  const feishuUrl = activeSrc === 'feishu' ? $('feishu-url').value.trim() : '';
+  const content = activeSrc === 'feishu' ? $('prd-editor').value : $('prd-editor').value;
+  await api('/api/projects/' + currentId + '/prd', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content, sourceType: activeSrc, feishuUrl })
+  });
+  splitItems = []; alignMatches = []; $('btn-ai-align').disabled = true;
+  await loadProjects();
+  if (window.annoSparkle) window.annoSparkle($('btn-save-prd'), 3);
+  if (window.annoPop) window.annoPop($('btn-save-prd'));
+};
+
+$('btn-fetch-prd').onclick = fetchPrd;
+$('model-select').onchange = (e) => { currentModel = e.target.value; };
+$('btn-theme').onclick = cycleTheme;
+$('btn-ai-split').onclick = aiSplit;
+$('btn-ai-align').onclick = aiScanAlign;
+$('btn-gen-all').onclick = generateAll;
+
+document.querySelectorAll('.filter-btn').forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll('.filter-btn').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    currentFilter = b.dataset.type;
+    renderList();
+  };
+});
+
+$('btn-anno-save').onclick = saveAnnotation;
+$('btn-anno-cancel').onclick = closeModal;
+$('btn-anno-del').onclick = deleteCurrentAnnotation;
+$('btn-anno-add-here').onclick = addAnnotationHere;
+$('modal-mask').onclick = (e) => { if (e.target === $('modal-mask')) closeModal(); };
+// 切页/关页面前兜底落盘，避免自动保存的改动丢失
+window.addEventListener('beforeunload', () => {
+  if (groupCtx) { flushCurrent(); if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; saveAnnotations(); } }
+});
+
+$('btn-export-html').onclick = () => download('/export/annotated', 'prototype-annotated.html');
+$('btn-export-print').onclick = () => { if (currentId) window.open('/api/projects/' + currentId + '/export/print', '_blank'); };
+$('btn-export-md').onclick = () => download('/export/list?format=md', 'annotations.md');
+$('btn-export-csv').onclick = () => download('/export/list?format=csv', 'annotations.csv');
+
+/* ---------- 启动 ---------- */
+applyTheme(getThemeMode());
+(async () => {
+  await loadConfig();
+  await loadProjects();
+  const list = await (await api('/api/projects')).json();
+  if (list.length) await selectProject(list[0].id);
+})();

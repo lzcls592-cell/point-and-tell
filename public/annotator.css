@@ -1,0 +1,110 @@
+.annokit-badge {
+  position: fixed;
+  z-index: 99990;
+  width: auto;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 11px;
+  background: #F8C73F;
+  color: #1A1815;
+  font: 500 11px/22px ui-monospace, "Heiti SC", "PingFang SC", -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(60, 35, 20, 0.22);
+  user-select: none;
+  box-sizing: border-box;
+}
+.annokit-badge.pill {
+  font-size: 10px;
+  letter-spacing: 0.2px;
+  padding: 0 7px;
+}
+.annokit-badge:hover {
+  transform: scale(1.22);
+  z-index: 99991;
+}
+.annokit-highlight {
+  position: fixed;
+  z-index: 99980;
+  border: 2px solid #E86A80;
+  background: rgba(232, 106, 128, 0.14);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.annokit-popover {
+  position: fixed;
+  z-index: 99999;
+  width: 320px;
+  max-width: 90vw;
+  background: #fff;
+  color: #1f2329;
+  border: 1px solid #d8d8d8;
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+  font: 400 13px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  padding: 14px 16px;
+  box-sizing: border-box;
+}
+.annokit-popover .annokit-pop-title {
+  font-weight: 500;
+  font-size: 14px;
+  margin: 0 0 6px;
+}
+.annokit-popover .annokit-pop-tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  color: #fff;
+  margin-bottom: 8px;
+}
+.annokit-popover .annokit-pop-body {
+  color: #444;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.annokit-popover .annokit-pop-ref {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #888;
+}
+.annokit-popover .annokit-pop-close {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  cursor: pointer;
+  color: #999;
+  font-size: 16px;
+  line-height: 1;
+}
+.annokit-statebar {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 99995;
+  display: flex;
+  gap: 6px;
+  background: #fff;
+  border: 1px solid #d8d8d8;
+  border-radius: 20px;
+  padding: 4px 6px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+}
+.annokit-statebar button {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 16px;
+  padding: 4px 14px;
+  font: 500 12px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #555;
+  cursor: pointer;
+}
+.annokit-statebar button.active {
+  background: #8B7FD4;
+  color: #fff;
+}

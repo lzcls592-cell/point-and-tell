@@ -1,0 +1,641 @@
+(function () {
+  'use strict';
+
+  var IS_VIEW = !!window.__ANNO_VIEW__;
+  var ANNO_TYPES = {
+    field: { label: '字段规则', color: '#E86A80' },
+    interaction: { label: '交互行为', color: '#8B7FD4' },
+    state: { label: '异常态/状态', color: '#3E9B88' },
+    metric: { label: '数据口径', color: '#F2A65A' },
+    permission: { label: '权限可见', color: '#D4526A' },
+    version: { label: '版本关联', color: '#9A90A6' }
+  };
+
+  var annotations = IS_VIEW ? (window.__ANNOTATIONS__ || []) : [];
+  var byId = {};
+  var badges = [];
+  var rafPending = false;
+  var groups = [];
+  var highlightEl = null;
+  var picking = false;
+  var multiPick = false;
+  var popoverEl = null;
+
+  function esc(s) { return String(s == null ? '' : s); }
+  function cssEscape(s) {
+    if (window.CSS && CSS.escape) return CSS.escape(s);
+    return String(s).replace(/([^\w-])/g, '\\$1');
+  }
+  function buildIdMap() {
+    byId = {};
+    annotations.forEach(function (a) { byId[a.id] = a; });
+  }
+
+  // 生成 CSS 选择器（多策略）
+  function nthPath(el) {
+    var parts = [];
+    var cur = el;
+    while (cur && cur.nodeType === 1 && cur.tagName.toLowerCase() !== 'html' && cur.tagName.toLowerCase() !== 'body') {
+      var seg = cur.tagName.toLowerCase();
+      if (cur.parentNode) {
+        var same = Array.prototype.filter.call(cur.parentNode.children, function (c) {
+          return c.tagName === cur.tagName;
+        });
+        if (same.length > 1) seg += ':nth-of-type(' + (same.indexOf(cur) + 1) + ')';
+      }
+      parts.unshift(seg);
+      cur = cur.parentNode;
+    }
+    return parts.join(' > ');
+  }
+  function makeSelectors(el) {
+    var sels = [];
+    if (el.id) sels.push('#' + cssEscape(el.id));
+    var np = nthPath(el);
+    if (np) sels.push(np);
+    if (el.className && typeof el.className === 'string') {
+      var cls = el.className.trim().split(/\s+/).filter(Boolean);
+      if (cls.length) {
+        var sel = '.' + cls.map(cssEscape).join('.');
+        sels.push(sel);
+      }
+    }
+    return Array.from(new Set(sels));
+  }
+  function locateOne(sel) {
+    try { return document.querySelector(sel); } catch (e) { return null; }
+  }
+  function locate(a) {
+    var list = (a.selectors && a.selectors.length) ? a.selectors : [a.selector];
+    for (var i = 0; i < list.length; i++) {
+      var el = locateOne(list[i]);
+      if (el) return el;
+    }
+    return null;
+  }
+  function textOf(el) {
+    var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    return t.length > 40 ? t.slice(0, 40) + '…' : t;
+  }
+
+  // ---- 元素扫描：收集界面元素，供 AI 归位 ----
+  function sectionOf(el) {
+    // 向上找最近的页面区块标识（tab/页签/卡片标题/导航），给 AI 判断"同区域"用
+    var cur = el.parentNode, hops = 0;
+    while (cur && cur.nodeType === 1 && hops < 8) {
+      if (cur.getAttribute && (cur.getAttribute('data-tab') || cur.getAttribute('data-page') || cur.getAttribute('aria-label'))) {
+        var t = (cur.getAttribute('data-tab') || cur.getAttribute('data-page') || cur.getAttribute('aria-label'));
+        if (t && t.length < 30) return t;
+      }
+      var cls = String(cur.className || '');
+      if (/(tab|page|section|view|panel|card|header)/i.test(cls)) {
+        var txt = (cur.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 20);
+        if (txt) return txt;
+      }
+      cur = cur.parentNode; hops++;
+    }
+    return '';
+  }
+  function scanElements(pageName) {
+    // 放宽覆盖：可交互控件 + 卡片/标签/指标/表格/标题等有语义的展示元素
+    var sel = 'button, input, select, textarea, a[href], [onclick], [role="button"], [tabindex]:not([tabindex="-1"]),' +
+      'h1,h2,h3,h4,h5, th, td, [class*="card"], [class*="tag"], [class*="label"], [class*="badge"],' +
+      '[class*="stat"], [class*="metric"], [class*="num"], [class*="title"], [class*="tab"]';
+    var nodes = Array.prototype.slice.call(document.querySelectorAll(sel));
+    var out = [];
+    var seen = {};
+    nodes.forEach(function (el) {
+      if (el.className && String(el.className).indexOf('annokit') !== -1) return;
+      var tag = el.tagName ? el.tagName.toLowerCase() : '';
+      var text = '';
+      var placeholder = '';
+      if (tag === 'input' || tag === 'textarea') {
+        placeholder = el.getAttribute('placeholder') || '';
+        text = el.value || '';
+      } else if (tag === 'select') {
+        var opt = el.selectedIndex >= 0 ? el.options[el.selectedIndex] : (el.options && el.options[0]);
+        text = opt ? opt.textContent : '';
+      } else {
+        text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      }
+      if (!text && !placeholder) return;
+      // 纯数字或太短的文本也保留（指标数字可能是规则落点），但去掉超长
+      if (text.length > 80) text = text.slice(0, 80) + '…';
+      var sels = makeSelectors(el);
+      var key = sels[0] || (tag + '|' + text);
+      if (seen[key]) return;
+      seen[key] = true;
+      out.push({
+        tag: tag,
+        text: text,
+        placeholder: placeholder,
+        type: el.getAttribute('type') || '',
+        section: sectionOf(el),
+        page: pageName || '',
+        selector: sels[0] || '',
+        selectors: sels
+      });
+    });
+    return out;
+  }
+
+  // ---- 逐页面全量扫描：切 hash → 等渲染 → 扫该页元素 → 标注 page ----
+  var PAGES = [
+    { hash: '#ideas', name: '创作中心/模版广场' },
+    { hash: '#create', name: '新建创作' },
+    { hash: '#history', name: '创作记录' },
+    { hash: '#tools', name: '工具库' },
+    { hash: '#effects', name: '美摄特效配置' },
+    { hash: '#plaza', name: '模版广场' }
+  ];
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function visible(el) {
+    var st = window.getComputedStyle(el);
+    return st.display !== 'none' && st.visibility !== 'hidden' && el.offsetParent !== null;
+  }
+  async function scanAllPages() {
+    var out = [];
+    var seen = {};
+    var originalHash = location.hash || '#ideas';
+    function collect(pageName) {
+      scanElements(pageName).forEach(function (e) {
+        // 优先保留带页面标注的；同名元素跨页面用 page 区分
+        var key = e.page + '|' + (e.selector || (e.tag + '|' + e.text));
+        if (seen[key]) return;
+        seen[key] = true;
+        out.push(e);
+      });
+    }
+    for (var i = 0; i < PAGES.length; i++) {
+      var p = PAGES[i];
+      try { location.hash = p.hash; } catch (e) {}
+      await wait(450);
+      collect(p.name);
+      // 尝试打开该页的弹窗/面板，扫弹窗内元素
+      try {
+        var triggers = Array.prototype.slice.call(document.querySelectorAll('button,[role="button"]'))
+          .filter(function (b) { return visible(b) && /(配置|编辑|详情|脚本|素材|特效|导入|查看口径|生成)/.test(b.textContent || ''); })
+          .slice(0, 4);
+        for (var t = 0; t < triggers.length; t++) {
+          var label = (triggers[t].textContent || '').trim().slice(0, 12);
+          try { triggers[t].click(); } catch (e) {}
+          await wait(300);
+          collect(p.name + '·弹窗:' + label);
+          // 关弹窗：按 Escape 或点关闭按钮
+          try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
+          await wait(150);
+        }
+      } catch (e) {}
+    }
+    // 恢复原页面
+    try { location.hash = originalHash; } catch (e) {}
+    await wait(200);
+    return out;
+  }
+
+  // ---- 徽章渲染（按"控件"聚合：同一 page+selector 只出一个浮标） ----
+  // 分组函数须与 app.js / server.js 的实现保持一致（三处无法共享代码）
+  function buildGroups(list) {
+    var order = [], map = {};
+    list.forEach(function (a) {
+      var key = (a.page || '') + '|' + (a.selector || '');
+      if (!map[key]) {
+        map[key] = { key: key, page: a.page || '', selector: a.selector || '', items: [] };
+        order.push(map[key]);
+      }
+      map[key].items.push(a);
+    });
+    order.forEach(function (g, i) {
+      g.gno = (i + 1 < 10 ? '0' : '') + (i + 1);
+      g.count = g.items.length;
+      g.ids = g.items.map(function (a) { return a.id; });
+    });
+    return order;
+  }
+  function clearBadges() {
+    badges.forEach(function (b) { if (b.parentNode) b.parentNode.removeChild(b); });
+    badges = [];
+  }
+  function badgeEl(b) {
+    // 缓存锚点元素：巡检每 150ms 走一次，避免反复 querySelector
+    if (b.__el && b.__el.isConnected) return b.__el;
+    var ids = (b.getAttribute('data-ids') || '').split(',');
+    for (var i = 0; i < ids.length; i++) {
+      var a = byId[ids[i]];
+      if (!a) continue;
+      var el = locate(a);
+      if (el) { b.__el = el; return el; }
+    }
+    b.__el = null;
+    return null;
+  }
+  // 元素矩形裁到视口内；完全不可见返回 null
+  function clipViewport(r) {
+    var vw = document.documentElement.clientWidth || window.innerWidth;
+    var vh = document.documentElement.clientHeight || window.innerHeight;
+    var l = Math.max(0, r.left), t = Math.max(0, r.top);
+    var rt = Math.min(vw, r.right), bt = Math.min(vh, r.bottom);
+    if (rt - l < 4 || bt - t < 4) return null;   // 滚出视口 / 只剩边角
+    return { left: l, top: t, right: rt, bottom: bt, w: rt - l, h: bt - t, rect: r };
+  }
+  // 命中的节点是否属于批注元素自身（含祖先/后代），浮标自己不算遮挡
+  function ownHit(el, hit) {
+    if (!hit) return false;
+    if (hit === el || el.contains(hit) || hit.contains(el)) return true;
+    if (hit.classList && hit.classList.contains('annokit-badge')) return true;
+    return false;
+  }
+  // 元素可见区顶部被上层元素（导航栏、吸顶栏）压住的高度，0 = 没被压
+  function occludedTop(el, box) {
+    if (!document.elementFromPoint) return 0;
+    var xs = [box.left + 2, (box.left + box.right) / 2, box.right - 2];
+    var limit = Math.min(16, Math.max(2, box.h - 1));
+    for (var d = 0; d <= limit; d += 2) {
+      var blocked = 0;
+      for (var i = 0; i < xs.length; i++) {
+        if (!ownHit(el, document.elementFromPoint(xs[i], box.top + d))) blocked++;
+      }
+      if (blocked < xs.length) return d;   // 这一行还能露出元素 → 顶部遮挡高度就是 d
+    }
+    return limit + 2;
+  }
+  // 元素可见区整体被遮住的比例（弹层/遮罩盖住整块时用）
+  function coveredRatio(el, box) {
+    if (!document.elementFromPoint) return 0;
+    var hit = 0, total = 0;
+    for (var gy = 0; gy < 3; gy++) {
+      for (var gx = 0; gx < 3; gx++) {
+        var x = box.left + box.w * (gx + 0.5) / 3;
+        var y = box.top + box.h * (gy + 0.5) / 3;
+        total++;
+        if (!ownHit(el, document.elementFromPoint(x, y))) hit++;
+      }
+    }
+    return hit / total;
+  }
+  function hideBadge(b) { b.style.display = 'none'; }
+  function pointOwned(el, x, y) {
+    if (!document.elementFromPoint) return true;
+    return ownHit(el, document.elementFromPoint(x, y));
+  }
+  function isElGone(el) {
+    var cs = window.getComputedStyle(el);
+    return cs.display === 'none' || cs.visibility === 'hidden';
+  }
+  function positionBadges() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(function () { rafPending = false; doPosition(); });
+  }
+  function doPosition() {
+    var placed = [];
+    var vw = document.documentElement.clientWidth || window.innerWidth;
+    var vh = document.documentElement.clientHeight || window.innerHeight;
+    // 采样遮挡时要排除浮标自身，先临时关掉指针响应
+    badges.forEach(function (b) { b.style.pointerEvents = 'none'; });
+    badges.forEach(function (b) {
+      var el = badgeEl(b);
+      if (!el || isElGone(el)) { hideBadge(b); return; }
+      var r = el.getBoundingClientRect();
+      b.__rect = r;   // 先记录：被隐藏的浮标也算"没动"，否则巡检会一直误判
+      if (r.width < 1 || r.height < 1) { hideBadge(b); return; }
+      var box = clipViewport(r);
+      if (!box) { hideBadge(b); return; }
+      // 顶部被吸顶导航/工具栏压住 → 批注点跟着不显示，不往上层飘
+      var occl = occludedTop(el, box);
+      if (occl > 8) { hideBadge(b); return; }
+      // 元素整块被弹层遮罩盖住 → 一起隐藏
+      if (coveredRatio(el, box) > 0.6) { hideBadge(b); return; }
+
+      b.style.display = 'block';
+      var w = b.offsetWidth || 22, h = b.offsetHeight || 22;
+      // 贴元素当前可见区的右上角（每次重算，元素被布局推下去就跟着走）
+      var x = Math.min(Math.max(0, box.right - w + 2), Math.max(0, vw - w));
+      var y = box.top + occl - h + 2;
+      if (y < 0) {
+        // 元素顶边滚出视口：浮标不跟着飘到页面顶部，直接隐掉
+        if (box.rect.top < -6) { hideBadge(b); return; }
+        y = box.top + occl + 2;
+      }
+      if (y > vh - h) { hideBadge(b); return; }
+      // 浮标不能压到别的层（吸顶导航、右侧面板）：落点被占就退到元素内部上沿
+      if (!pointOwned(el, x + w / 2, y + h / 2)) {
+        var yIn = box.top + occl + 2;
+        if (yIn + h <= vh && pointOwned(el, x + w / 2, yIn + h / 2)) y = yIn;
+        else { hideBadge(b); return; }
+      }
+      // 同一横向位置附近互相压住时小幅下移，不跨元素乱跑
+      var tries = 0;
+      while (tries < 3 && placed.some(function (p) {
+        return Math.abs(p.x - x) < w * 0.7 && Math.abs(p.y - y) < 20;
+      })) { y += h + 2; tries++; }
+      if (y > vh - h) { hideBadge(b); return; }
+      placed.push({ x: x, y: y });
+      b.style.left = x + 'px';
+      b.style.top = y + 'px';
+    });
+    badges.forEach(function (b) { b.style.pointerEvents = ''; });
+  }
+
+  // 布局位移追踪：抽屉展开、面板收缩、列表插入等都会把元素顶走，
+  // 光靠 scroll/resize 收不到，用低频巡检 + 变化后逐帧跟一段动画
+  var warmUntil = 0, warmRaf = 0;
+  function warmLoop() {
+    warmRaf = 0;
+    if (!badges.length || Date.now() > warmUntil) return;
+    doPosition();
+    warmRaf = requestAnimationFrame(warmLoop);
+  }
+  function warm(ms) {
+    warmUntil = Math.max(warmUntil, Date.now() + (ms || 600));
+    if (!warmRaf) warmRaf = requestAnimationFrame(warmLoop);
+  }
+  function watchTick() {
+    if (document.hidden || !badges.length) return;
+    for (var i = 0; i < badges.length; i++) {
+      var b = badges[i];
+      var el = badgeEl(b);
+      if (!el) continue;
+      var r = el.getBoundingClientRect();
+      var p = b.__rect;
+      if (!p || Math.abs(p.left - r.left) > 0.5 || Math.abs(p.top - r.top) > 0.5 ||
+          Math.abs(p.width - r.width) > 0.5 || Math.abs(p.height - r.height) > 0.5) {
+        positionBadges();
+        warm(700);          // 位移多半伴随动画，逐帧跟一段
+        return;
+      }
+    }
+  }
+  function startTracking() {
+    setInterval(watchTick, 150);
+    document.addEventListener('scroll', function () { positionBadges(); warm(300); }, { passive: true, capture: true });
+    window.addEventListener('resize', function () { positionBadges(); warm(300); });
+    if (window.ResizeObserver) {
+      var ro = new ResizeObserver(function () { positionBadges(); warm(300); });
+      try { ro.observe(document.documentElement); if (document.body) ro.observe(document.body); } catch (e) { }
+    }
+    if (window.MutationObserver && document.body) {
+      var mo = new MutationObserver(function () { positionBadges(); });
+      try {
+        mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+      } catch (e) { }
+    }
+  }
+  function renderBadges() {
+    clearBadges();
+    buildIdMap();
+    var list = annotations.filter(function (a) { return a.level !== 'global' && a.selector; });
+    groups = buildGroups(list);
+    // 多个组的定位选择器可能收敛到同一个元素（如都落到同一个 .btn）：
+    // 同一元素只出一个浮标，把条数合并进去，避免浮标被避让逻辑排成一列堆叠
+    var merged = [], byEl = [];
+    groups.forEach(function (g) {
+      var el = null;
+      for (var i = 0; i < g.items.length && !el; i++) el = locate(g.items[i]);
+      if (!el) return;
+      var hit = null;
+      for (var k = 0; k < byEl.length; k++) { if (byEl[k].el === el) { hit = byEl[k]; break; } }
+      if (hit) {
+        hit.count += g.count;
+        hit.ids = hit.ids.concat(g.ids);
+        hit.items = hit.items.concat(g.items);
+        hit.merged = (hit.merged || 1) + 1;
+      } else {
+        var rec = { gno: g.gno, page: g.page, count: g.count, ids: g.ids.slice(), items: g.items.slice(), el: el };
+        byEl.push(rec);
+        merged.push(rec);
+      }
+    });
+    merged.forEach(function (g) {
+      var b = document.createElement('div');
+      b.className = 'annokit-badge' + (g.count > 1 ? ' pill' : '');
+      b.setAttribute('data-gno', g.gno);
+      b.setAttribute('data-ids', g.ids.join(','));
+      b.textContent = g.count > 1 ? (g.gno + '·' + g.count) : g.gno;
+      b.title = (g.page ? '[' + g.page + '] ' : '') +
+        (g.count > 1 ? (g.count + ' 条规则 · ' + (g.items[0].title || '')) : (g.items[0].title || g.gno));
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        ev.preventDefault();
+        onBadgeClick(b);
+      });
+      document.body.appendChild(b);
+      badges.push(b);
+    });
+    positionBadges();
+  }
+  function onBadgeClick(b) {
+    var ids = (b.getAttribute('data-ids') || '').split(',').filter(Boolean);
+    if (!ids.length) return;
+    if (IS_VIEW) { showPopover(byId[ids[0]]); return; }
+    window.parent.postMessage({ type: 'anno:open-group', gno: b.getAttribute('data-gno'), ids: ids }, '*');
+  }
+
+  // ---- 详情浮层（仅 view 模式） ----
+  function closePopover() {
+    if (popoverEl && popoverEl.parentNode) popoverEl.parentNode.removeChild(popoverEl);
+    popoverEl = null;
+  }
+  function showPopover(a) {
+    closePopover();
+    var el = locate(a);
+    var t = ANNO_TYPES[a.type] || { label: a.type, color: '#B8704F' };
+    var div = document.createElement('div');
+    div.className = 'annokit-popover';
+    div.innerHTML =
+      '<span class="annokit-pop-close">×</span>' +
+      '<div class="annokit-pop-title"></div>' +
+      '<span class="annokit-pop-tag"></span>' +
+      '<div class="annokit-pop-body"></div>' +
+      '<div class="annokit-pop-ref"></div>';
+    div.querySelector('.annokit-pop-title').textContent = a.title || '未命名批注';
+    var tag = div.querySelector('.annokit-pop-tag');
+    tag.textContent = t.label;
+    tag.style.background = t.color;
+    div.querySelector('.annokit-pop-body').textContent = a.content || '';
+    div.querySelector('.annokit-pop-ref').textContent = a.prdRef ? ('来源：' + a.prdRef) : '';
+    div.querySelector('.annokit-pop-close').addEventListener('click', closePopover);
+    document.body.appendChild(div);
+    var r = el ? el.getBoundingClientRect() : { right: 200, top: 100 };
+    var pw = 320;
+    var x = r.right + 12;
+    if (x + pw > window.innerWidth) x = Math.max(8, r.left - pw - 12);
+    var y = Math.min(r.top, window.innerHeight - 260);
+    div.style.left = x + 'px';
+    div.style.top = Math.max(8, y) + 'px';
+    popoverEl = div;
+  }
+
+  // ---- 选择模式（仅 edit 模式） ----
+  function startPick() {
+    if (IS_VIEW) return;
+    multiPick = false;
+    picking = true;
+    document.body.style.cursor = 'crosshair';
+    highlightEl = document.createElement('div');
+    highlightEl.className = 'annokit-highlight';
+    document.body.appendChild(highlightEl);
+    document.addEventListener('mousemove', onPickMove, true);
+    document.addEventListener('click', onPickClick, true);
+    document.addEventListener('keydown', onPickKey, true);
+  }
+  function startMultiPick() {
+    if (IS_VIEW) return;
+    multiPick = true;
+    picking = true;
+    document.body.style.cursor = 'crosshair';
+    highlightEl = document.createElement('div');
+    highlightEl.className = 'annokit-highlight';
+    document.body.appendChild(highlightEl);
+    document.addEventListener('mousemove', onPickMove, true);
+    document.addEventListener('click', onPickClick, true);
+    document.addEventListener('keydown', onPickKey, true);
+  }
+  function stopPick() {
+    picking = false;
+    multiPick = false;
+    document.body.style.cursor = '';
+    if (highlightEl && highlightEl.parentNode) highlightEl.parentNode.removeChild(highlightEl);
+    highlightEl = null;
+    document.removeEventListener('mousemove', onPickMove, true);
+    document.removeEventListener('click', onPickClick, true);
+    document.removeEventListener('keydown', onPickKey, true);
+  }
+  function onPickMove(ev) {
+    if (!picking || !highlightEl) return;
+    var el = ev.target;
+    if (!el || el.nodeType !== 1) return;
+    var r = el.getBoundingClientRect();
+    highlightEl.style.left = r.left + 'px';
+    highlightEl.style.top = r.top + 'px';
+    highlightEl.style.width = r.width + 'px';
+    highlightEl.style.height = r.height + 'px';
+  }
+  function onPickClick(ev) {
+    if (!picking) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    var el = ev.target;
+    if (!el || el.nodeType !== 1) return;
+    var sels = makeSelectors(el);
+    if (multiPick) {
+      window.parent.postMessage({
+        type: 'anno:multipicked',
+        selector: sels[0] || '',
+        selectors: sels,
+        text: textOf(el)
+      }, '*');
+      return;
+    }
+    window.parent.postMessage({
+      type: 'anno:picked',
+      selector: sels[0] || '',
+      selectors: sels,
+      text: textOf(el)
+    }, '*');
+    stopPick();
+  }
+  function onPickKey(ev) {
+    if (ev.key === 'Escape') {
+      stopPick();
+      window.parent.postMessage({ type: multiPick ? 'anno:multipick-end' : 'anno:cancel' }, '*');
+    }
+  }
+
+  // ---- 消息处理（edit 模式） ----
+  function onMessage(ev) {
+    var d = ev.data;
+    if (!d || !d.type) return;
+    if (d.type === 'anno:load') {
+      annotations = d.annotations || [];
+      renderBadges();
+    }
+    if (d.type === 'anno:pick') startPick();
+    if (d.type === 'anno:multipick') startMultiPick();
+    if (d.type === 'anno:multipick-end') stopPick();
+    if (d.type === 'anno:cancel') stopPick();
+    if (d.type === 'anno:highlight') {
+      var a = byId[d.id];
+      var el = a && locate(a);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (d.type === 'anno:scan') {
+      window.parent.postMessage({ type: 'anno:scanned', elements: scanElements() }, '*');
+    }
+    if (d.type === 'anno:scan-all') {
+      scanAllPages().then(function (elements) {
+        window.parent.postMessage({ type: 'anno:scanned-all', elements: elements }, '*');
+      })['catch'](function (e) {
+        window.parent.postMessage({ type: 'anno:scanned-all', elements: [], error: String(e && e.message || e) }, '*');
+      });
+    }
+  }
+
+  // ---- 状态切换条（仅 view 模式） ----
+  var STATE_KEYS = [];
+  function renderStateSwitcher() {
+    var states = {};
+    annotations.forEach(function (a) { if (a.stateKey) states[a.stateKey] = true; });
+    STATE_KEYS = Object.keys(states);
+    if (!STATE_KEYS.length) return;
+    var bar = document.createElement('div');
+    bar.className = 'annokit-statebar';
+    var allBtn = document.createElement('button');
+    allBtn.textContent = '全部';
+    allBtn.className = 'active';
+    allBtn.onclick = function () { setState(-1); };
+    bar.appendChild(allBtn);
+    STATE_KEYS.forEach(function (k, i) {
+      var btn = document.createElement('button');
+      btn.textContent = k;
+      btn.onclick = function () { setState(i); };
+      bar.appendChild(btn);
+    });
+    document.body.appendChild(bar);
+    var css = '';
+    STATE_KEYS.forEach(function (k, i) {
+      annotations.forEach(function (a) {
+        if (a.stateKey !== k) return;
+        (a.hideSelectors || []).forEach(function (sel) {
+          if (sel) css += 'body.anno-state-' + i + ' ' + sel + ' { display: none !important; }\n';
+        });
+      });
+    });
+    if (css) {
+      var st = document.createElement('style');
+      st.textContent = css;
+      document.head.appendChild(st);
+    }
+  }
+  function setState(i) {
+    document.body.className = document.body.className.replace(/anno-state-\d+/g, '').trim();
+    if (i >= 0) document.body.classList.add('anno-state-' + i);
+    var bar = document.querySelector('.annokit-statebar');
+    if (bar) {
+      var btns = bar.querySelectorAll('button');
+      Array.prototype.forEach.call(btns, function (b, idx) {
+        var active = (i === -1 && idx === 0) || (i >= 0 && idx === i + 1);
+        b.className = active ? 'active' : '';
+      });
+    }
+  }
+
+  function init() {
+    startTracking();
+    if (IS_VIEW) {
+      renderBadges();
+      renderStateSwitcher();
+      document.addEventListener('click', function (ev) {
+        if (popoverEl && !popoverEl.contains(ev.target)) closePopover();
+      });
+      return;
+    }
+    window.addEventListener('message', onMessage);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

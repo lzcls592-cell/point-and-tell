@@ -1,0 +1,10 @@
+{
+  "name": "annokit",
+  "version": "0.1.0",
+  "description": "本地原型批注稿生成器：上传原型 HTML + PRD，生成带编号批注的原型与批注清单",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {}
+}
