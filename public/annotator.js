@@ -390,9 +390,26 @@
     if (window.MutationObserver && document.body) {
       var mo = new MutationObserver(function () { positionBadges(); });
       try {
-        mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+        // 只观察节点增删。观察 style/class 会被 place() 自己改的浮标样式反向触发，
+        // 浮标一多就形成 MutationObserver → place → 改样式 → MO 的死循环，主线程饿死。
+        mo.observe(document.body, { childList: true, subtree: true });
       } catch (e) { }
     }
+  }
+  // 同一张卡片/同一区域里的批注合并成一枚浮标，而不是每个 DOM 元素各出一枚
+  function clusterAnchor(el) {
+    var cur = el;
+    for (var depth = 0; depth < 6 && cur && cur !== document.body; depth++) {
+      var r = cur.getBoundingClientRect();
+      var cv = cur.className;
+      var cls = String(cv && cv.baseVal != null ? cv.baseVal : (cv || ''));
+      var tag = (cur.tagName || '').toLowerCase();
+      var cardish = /card|tile|item|box|panel|product|plaza|idea|stat|ad-|list-row/i.test(cls) ||
+        tag === 'article' || tag === 'li';
+      if (cardish && r.width >= 80 && r.width <= 700 && r.height >= 36 && r.height <= 420) return cur;
+      cur = cur.parentElement;
+    }
+    return el;
   }
   function renderBadges() {
     clearBadges();
@@ -406,15 +423,16 @@
       var el = null;
       for (var i = 0; i < g.items.length && !el; i++) el = locate(g.items[i]);
       if (!el) return;
+      var anchor = clusterAnchor(el);
       var hit = null;
-      for (var k = 0; k < byEl.length; k++) { if (byEl[k].el === el) { hit = byEl[k]; break; } }
+      for (var k = 0; k < byEl.length; k++) { if (byEl[k].el === anchor) { hit = byEl[k]; break; } }
       if (hit) {
         hit.count += g.count;
         hit.ids = hit.ids.concat(g.ids);
         hit.items = hit.items.concat(g.items);
         hit.merged = (hit.merged || 1) + 1;
       } else {
-        var rec = { gno: g.gno, page: g.page, count: g.count, ids: g.ids.slice(), items: g.items.slice(), el: el };
+        var rec = { gno: g.gno, page: g.page, count: g.count, ids: g.ids.slice(), items: g.items.slice(), el: anchor };
         byEl.push(rec);
         merged.push(rec);
       }

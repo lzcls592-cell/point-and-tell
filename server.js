@@ -263,6 +263,7 @@ function buildAnnotatedHtml(id) {
     '<title>指指点点 · ' + escHtml(title) + ' · 原型批注稿</title>' +
     '<style>' + fontFace + REVIEW_SHELL_CSS + '<\/style></head><body>' +
     '<div id="shell">' +
+      '<div id="global-dock"><button id="gd-toggle" type="button">全局批注 <span class="gd-n">' + globalAnnos.length + '</span> 条</button><div id="gd-body"></div></div>' +
       '<div id="left"><div class="pane-label">原型（可交互）· 点编号看规则</div>' +
         '<iframe id="proto" title="原型" srcdoc="' + srcdoc + '"><\/iframe></div>' +
       '<div id="right">' +
@@ -276,6 +277,7 @@ function buildAnnotatedHtml(id) {
     '</div>' +
     '<script>window.__ANNO_DATA__=' + annoData + ';<\/script>' +
     '<script>' + REVIEW_SHELL_SCRIPT + '<\/script>' +
+    '<script>' + GLOBAL_DOCK_SCRIPT + '<\/script>' +
     '</body></html>';
 }
 
@@ -403,18 +405,31 @@ function startTrack(){
   if(window.ResizeObserver){var ro=new ResizeObserver(function(){place();warm(300);});
     try{ro.observe(document.documentElement);if(document.body)ro.observe(document.body);}catch(e){}}
   if(window.MutationObserver&&document.body){var mo=new MutationObserver(function(){place();});
-    try{mo.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden']});}catch(e){}}
+    try{mo.observe(document.body,{childList:true,subtree:true});}catch(e){}}
 }
 function render(){
   var byNo={};DATA.numbered.forEach(function(a){byNo[a._no]=a;});
-  // 多个组的选择器可能落到同一元素：同一元素只出一个浮标，条数合并
+  function clusterAnchor(el){
+    var cur=el;
+    for(var d=0;d<6&&cur&&cur!==document.body;d++){
+      var r=cur.getBoundingClientRect();
+      var cv=cur.className;
+      var cls=String(cv&&cv.baseVal!=null?cv.baseVal:(cv||''));
+      var tag=(cur.tagName||'').toLowerCase();
+      var cardish=/card|tile|item|box|panel|product|plaza|idea|stat|ad-|list-row/i.test(cls)||tag==='article'||tag==='li';
+      if(cardish&&r.width>=80&&r.width<=700&&r.height>=36&&r.height<=420)return cur;
+      cur=cur.parentElement;
+    }
+    return el;
+  }
+  // 同一张卡片/同一区域只出一个浮标，条数合并
   var merged=[],byEl=[];
   (DATA.groups||[]).forEach(function(g){
     var anchor=null,first=null;
     for(var i=0;i<g.nos.length;i++){
       var a=byNo[g.nos[i]];if(!a)continue;
       var el=locate(a);
-      if(el){anchor=el;first=a;break;}
+      if(el){anchor=clusterAnchor(el);first=a;break;}
     }
     if(!anchor)return;
     var hit=null;
@@ -527,9 +542,51 @@ html,body{margin:0;padding:0;height:100%;
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
   .rv-card:hover,.rv-tab:hover{transform:none}
 }
+
+/* 全局批注常驻抽屉：在 iframe 之外，不随页面/元素 tab 切换消失 */
+#global-dock{position:fixed;left:18px;bottom:18px;z-index:60;width:340px;max-width:calc(100vw - 440px);
+  background:#fff;border:2px solid #8B7FD4;border-radius:16px;box-shadow:0 8px 28px rgba(60,40,80,.18);
+  display:flex;flex-direction:column;overflow:hidden}
+#gd-toggle{appearance:none;border:0;background:#8B7FD4;color:#fff;font-family:inherit;font-size:13px;font-weight:800;
+  padding:11px 16px;text-align:left;cursor:pointer;display:flex;justify-content:space-between;align-items:center;width:100%}
+#gd-toggle:after{content:'展开';font-size:11px;opacity:.85}
+#global-dock.open #gd-toggle:after{content:'收起'}
+.gd-n{display:inline-block;min-width:22px;padding:1px 6px;border-radius:8px;background:#F8C73F;color:#2B2836;
+  text-align:center;margin:0 3px;font-weight:800}
+#gd-body{display:none;max-height:52vh;overflow:auto;padding:8px 12px 12px}
+#global-dock.open #gd-body{display:block}
+.gd-item{padding:9px 10px;margin-bottom:6px;background:#F7F4FB;border-radius:10px;font-size:12px;line-height:1.55}
+.gd-item b{display:block;color:#5C4FA8;font-weight:800;margin-bottom:2px}
+.gd-item .gd-k{color:#8B7FD4;font-size:11px;margin-top:3px;word-break:break-all}
+
 `;
 
 // 左右分栏交互脚本：右侧批注跟随左侧当前页面
+const GLOBAL_DOCK_SCRIPT = `
+// 全局批注抽屉：首次展开时才渲染，避免 300+ 条拖慢首屏
+(function(){
+  var dock=document.getElementById('global-dock');
+  if(!dock)return;
+  var btn=document.getElementById('gd-toggle');
+  var body=document.getElementById('gd-body');
+  var gs=(window.__ANNO_DATA__&&window.__ANNO_DATA__.global)||[];
+  var rendered=false;
+  function render(){
+    gs.forEach(function(a,i){
+      var d=document.createElement('div');d.className='gd-item';
+      var t=document.createElement('b');t.textContent=(i+1)+'. '+(a.title||a.type||'全局规则');d.appendChild(t);
+      var r=document.createElement('div');r.textContent=a.rule||a.content||'';d.appendChild(r);
+      if(a.reason){var k=document.createElement('div');k.className='gd-k';k.textContent=a.reason;d.appendChild(k);}
+      body.appendChild(d);
+    });
+  }
+  btn.addEventListener('click',function(){
+    dock.classList.toggle('open');
+    if(dock.classList.contains('open')&&!rendered){rendered=true;render();}
+  });
+})();
+`;
+
 const REVIEW_SHELL_SCRIPT = `
 (function(){
   var D=window.__ANNO_DATA__;
