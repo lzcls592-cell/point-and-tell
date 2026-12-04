@@ -119,8 +119,20 @@ async function selectProject(id) {
   currentId = id;
   annotations = [];
   splitItems = []; scannedElements = []; alignMatches = [];
+
+  // 清空所有 tab 的视图残留，切到新项目时不能看到上一个项目的内容
+  currentFilter = '';
+  document.querySelectorAll('.filter-btn').forEach((x) => {
+    x.classList.toggle('active', x.dataset.type === '');
+  });
+  setPicking(false);
   $('btn-ai-align').disabled = true;
   $('ai-status').textContent = '请先保存 PRD，再拆条';
+  $('gen-status').textContent = '就绪';
+  $('gen-steps').innerHTML = '';
+  $('ai-queue').innerHTML = '<div class="empty-hint">拆条后点「扫描元素 + AI 对齐」，结果在这里逐条确认</div>';
+  $('feishu-url').value = '';
+
   const d = await (await api('/api/projects/' + id)).json();
   annotations = d.annotations || [];
   $('project-title').textContent = d.meta.name;
@@ -149,11 +161,17 @@ async function loadProtoFrame() {
   if (!currentId) return;
   const r = await api('/api/projects/' + currentId + '/prototype');
   if (r.status === 404) {
-    frame.removeAttribute('src');
+    // removeAttribute('src') 不会清掉 iframe 里已加载的文档，必须换成 about:blank
+    // 否则新项目会继续显示上一个项目的原型画面
+    frame.src = 'about:blank';
+    frame.classList.add('blank');
+    $('proto-empty').classList.add('on');
     $('proto-hint').textContent = '尚未上传原型';
     $('btn-add-anno').disabled = true;
     return;
   }
+  frame.classList.remove('blank');
+  $('proto-empty').classList.remove('on');
   // 用 http URL 加载而非 srcdoc：srcdoc 文档 origin 是 about:srcdoc，
   // Vue Router 的 history.replaceState 会抛 SecurityError，导致路由渲染失败、
   // 元素扫描只能扫到骨架。frame 端点由服务端注入批注引擎（最后一个 </body> 前）。
@@ -170,12 +188,15 @@ frame.addEventListener('load', () => {
 async function loadPrd() {
   if (!currentId) return;
   const r = await api('/api/projects/' + currentId + '/prd');
-  if (r.status === 404) { $('prd-editor').value = ''; return; }
+  if (r.status === 404) {
+    $('prd-editor').value = '';
+    $('feishu-url').value = '';
+    return;
+  }
   const d = await r.json();
   $('prd-editor').value = d.content || '';
-  if (d.meta && d.meta.feishuUrl) {
-    $('feishu-url').value = d.meta.feishuUrl;
-  }
+  // 无链接时也要清空，避免切项目后残留上一个项目的飞书地址
+  $('feishu-url').value = (d.meta && d.meta.feishuUrl) || '';
 }
 
 /* ---------- 批注 ---------- */

@@ -477,6 +477,23 @@ textarea.short { min-height: 56px; }
 #btn-pick-cancel { height: 28px; padding: 0 13px; font-size: 12px; }
 #proto-wrap { flex: 1; position: relative; background: var(--canvas); }
 #proto-frame { width: 100%; height: 100%; border: 0; background: #fff; }
+#proto-frame.blank { display: none; }
+/* 空项目首页：原型未上传时盖住 iframe，避免残留上一个项目的画面 */
+#proto-empty {
+  position: absolute; inset: 0; display: none; flex-direction: column;
+  align-items: center; justify-content: center; text-align: center;
+  background: var(--canvas); color: var(--muted); padding: 30px;
+}
+#proto-empty.on { display: flex; }
+#proto-empty .pe-icon {
+  width: 78px; height: 78px; border-radius: 26px; display: grid; place-items: center;
+  background: var(--purple-soft, rgba(139,127,212,.14)); color: var(--purple);
+  font-size: 36px; line-height: 1; margin-bottom: 18px;
+  transform: rotate(-8deg);
+}
+#proto-empty h2 { margin: 0 0 8px; font-size: 19px; color: var(--ink); font-weight: 800; }
+#proto-empty p { margin: 0 0 6px; font-size: 13px; line-height: 1.7; max-width: 420px; }
+#proto-empty .pe-tip { font-size: 12px; opacity: .75; margin-top: 10px; }
 
 /* ---------- PRD ---------- */
 #prd-pane { padding: 24px; gap: 14px; overflow-y: auto; }
