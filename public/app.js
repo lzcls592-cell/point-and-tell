@@ -403,8 +403,7 @@ function fillEditor(a) {
   currentType = a.type || 'field';
   $('ann-title').value = a.title || '';
   $('ann-rule').value = a.rule || a.content || '';
-  $('ann-exception').value = a.exception || '';
-  $('ann-acceptance').value = a.acceptance || '';
+  $('ann-review').value = a.review || '';
   $('ann-prdref').value = a.prdRef || '';
   renderTableEditor(a.table || null);
   renderTypeGrid();
@@ -415,8 +414,7 @@ function readEditor() {
     type: currentType,
     title: $('ann-title').value.trim(),
     rule: $('ann-rule').value.trim(),
-    exception: $('ann-exception').value.trim(),
-    acceptance: $('ann-acceptance').value.trim(),
+    review: $('ann-review').value.trim(),
     prdRef: $('ann-prdref').value.trim()
   };
   if (editingTable) v.table = JSON.parse(JSON.stringify(editingTable));
@@ -437,14 +435,13 @@ function flushCurrent() {
   const v = readEditor();
   const sameTable = JSON.stringify(a.table || null) === JSON.stringify(v.table || null);
   const same = a.type === v.type && (a.title || '') === v.title &&
-    (a.rule || a.content || '') === v.rule && (a.exception || '') === v.exception &&
-    (a.acceptance || '') === v.acceptance && (a.prdRef || '') === v.prdRef && sameTable;
+    (a.rule || a.content || '') === v.rule && (a.review || '') === v.review &&
+    (a.prdRef || '') === v.prdRef && sameTable;
   if (same) return false;
   a.type = v.type;
   a.title = v.title;
   a.rule = v.rule;
-  a.exception = v.exception;
-  a.acceptance = v.acceptance;
+  a.review = v.review;
   a.prdRef = v.prdRef;
   if (v.table) a.table = v.table;
   a.updatedAt = Date.now();
@@ -523,7 +520,7 @@ function openSingle(a) {
   if (!a) {
     currentType = 'field';
     $('modal-title').textContent = '添加批注';
-    ['ann-title', 'ann-rule', 'ann-exception', 'ann-acceptance', 'ann-prdref']
+    ['ann-title', 'ann-rule', 'ann-review', 'ann-prdref']
       .forEach((k) => { $(k).value = ''; });
   } else {
     $('modal-title').textContent = '编辑批注';
@@ -589,7 +586,7 @@ function addAnnotationHere() {
     selector: first.selector,
     selectors: first.selectors,
     page: first.page,
-    type: 'field', title: '', rule: '', exception: '', acceptance: '', prdRef: '',
+    type: 'field', title: '', rule: '', review: '', prdRef: '',
     createdAt: Date.now(), updatedAt: Date.now()
   };
   annotations.push(na);
@@ -616,12 +613,12 @@ async function saveAnnotation() {
     return;
   }
   const v = readEditor();
-  if (!v.title && !v.rule && !v.exception && !v.acceptance) { alert('标题和规则至少填一项'); return; }
+  if (!v.title && !v.rule) { alert('标题和规则至少填一项'); return; }
   if (editingId) {
     const a = annotations.find((x) => x.id === editingId);
     if (a) {
       a.type = v.type; a.title = v.title;
-      a.rule = v.rule; a.exception = v.exception; a.acceptance = v.acceptance;
+      a.rule = v.rule; a.review = v.review;
       a.prdRef = v.prdRef;
       if (v.table) a.table = v.table;
       a.updatedAt = Date.now();
@@ -634,7 +631,7 @@ async function saveAnnotation() {
       selector: pendingSel.selector,
       selectors: pendingSel.selectors,
       type: v.type, title: v.title, rule: v.rule,
-      exception: v.exception, acceptance: v.acceptance, prdRef: v.prdRef,
+      review: v.review, prdRef: v.prdRef,
       table: v.table || undefined,
       createdAt: Date.now(), updatedAt: Date.now()
     });
@@ -714,8 +711,7 @@ function annCard(a, gno) {
   body.textContent = '';
   const segs = [
     ['规则', a.rule || a.content || ''],
-    ['异常态', a.exception || ''],
-    ['验收点', a.acceptance || '']
+    ['评审意见', a.review || '']
   ];
   segs.forEach(([label, val]) => {
     if (!val) return;

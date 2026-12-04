@@ -168,6 +168,44 @@ function listProjects() {
 function saveMeta(id, meta) { writeJson(path.join(projectDir(id), 'meta.json'), meta); }
 
 
+
+// 长 PRD 分批：按二级标题切，单节过大再按三级标题细分，最后合并到 maxChars
+function splitPrdBatches(text, maxChars) {
+  const lines = String(text || '').split('\n');
+  const secs = [];
+  let title = '', buf = [];
+  const flush = () => { if (buf.length) secs.push({ title: title, text: buf.join('\n') }); };
+  lines.forEach((ln) => {
+    if (/^##\s+/.test(ln)) { flush(); title = ln.replace(/^##\s+/, '').trim(); buf = [ln]; }
+    else buf.push(ln);
+  });
+  flush();
+
+  const pieces = [];
+  secs.forEach((sec) => {
+    if (sec.text.length <= maxChars) { pieces.push(sec); return; }
+    let sub = [], st = sec.title;
+    const flushSub = () => { if (sub.length) pieces.push({ title: st, text: sub.join('\n') }); };
+    sec.text.split('\n').forEach((ln) => {
+      if (/^###\s+/.test(ln)) { flushSub(); st = ln.replace(/^###\s+/, '').trim(); sub = [ln]; }
+      else sub.push(ln);
+    });
+    flushSub();
+  });
+
+  const batches = [];
+  let cur = { titles: [], text: '' };
+  pieces.forEach((pc) => {
+    if (cur.text && cur.text.length + pc.text.length > maxChars) {
+      batches.push(cur); cur = { titles: [], text: '' };
+    }
+    cur.titles.push(pc.title);
+    cur.text += (cur.text ? '\n\n' : '') + pc.text;
+  });
+  if (cur.text) batches.push(cur);
+  return batches;
+}
+
 // ---- 表格归属：从 PRD 的 Markdown 解析表格，把行级批注重组成表格批注 ----
 // 不依赖 R-/AC- 编号（原始 PRD 没有），用「章节号 + 文本相似度」匹配。
 function buildTableIndex(prdText) {
@@ -284,8 +322,7 @@ function regroupTableAnnotations(annos, tables) {
       type: 'table',
       title: g.table.section + (g.level === 'global' ? '（全局）' : ''),
       rule: g.table.section + '：' + g.items.length + ' 条规则，原表 ' + rowRange + '。',
-      exception: '',
-      acceptance: '',
+      review: '',
       prdRef: g.table.section,
       table: {
         tableId: g.table.id,
@@ -789,7 +826,7 @@ const REVIEW_SHELL_SCRIPT = `
     var no=withNo?'<span class="rv-no">'+a._no+'</span>':'';
     return '<div class="rv-card'+(a.table?' rv-table-card':'')+'" data-no="'+(a._no||'')+'" data-id="'+esc(a.id)+'">'+
       '<div><span class="rv-ref">'+(a.prdRef?'PRD '+esc(a.prdRef):'')+'</span>'+no+'<span class="rv-title">'+esc(a.title||'（无标题）')+'</span></div>'+
-      sec('规则',a.rule,'rule')+sec('异常态',a.exception,'exc')+sec('验收点',a.acceptance,'acc')+
+      sec('规则',a.rule,'rule')+sec('评审意见',a.review,'rev')+
       tableHtml(a.table)+
       (a.reason?'<div class="rv-sec"><div class="lb">归位依据</div><div class="tx">'+esc(a.reason)+'</div></div>':'')+
       '</div>';
@@ -1256,17 +1293,39 @@ async function handleApi(req, res, pathname, query) {
       }
     }
     try {
-      const raw = await callDeepSeek(modelKey, [
-        { role: 'system', content: loadPrompt('split', id) },
-        { role: 'user', content: prdText.slice(0, 60000) }
-      ], { json: true, max_tokens: 32768 });
-      const parsed = extractJson(raw);
-      if (!parsed || !Array.isArray(parsed.items)) {
-        return sendJson(res, 500, { error: '拆条结果解析失败', raw: String(raw).slice(0, 500) });
+      const systemPrompt = loadPrompt('split', id);
+      const batches = splitPrdBatches(prdText, 6000);
+      let items = [];
+      if (batches.length <= 1) {
+        const raw = await callDeepSeek(modelKey, [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prdText.slice(0, 60000) }
+        ], { json: true, max_tokens: 32768 });
+        const parsed = extractJson(raw);
+        if (!parsed || !Array.isArray(parsed.items)) {
+          return sendJson(res, 500, { error: '拆条结果解析失败', raw: String(raw).slice(0, 500) });
+        }
+        items = parsed.items;
+      } else {
+        // 长 PRD 逐批拆条：单批 6000 字，避免输出被 max_tokens 截断
+        for (let i = 0; i < batches.length; i++) {
+          const b = batches[i];
+          const raw = await callDeepSeek(modelKey, [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: '下面是这份 PRD 的第 ' + (i + 1) + '/' + batches.length +
+              ' 批（章节：' + b.titles.join('、') + '）。按 system 提示词拆条，只输出 JSON，不要解释。\n\n---\n\n' + b.text }
+          ], { json: true, max_tokens: 16384 });
+          const parsed = extractJson(raw);
+          if (!parsed || !Array.isArray(parsed.items)) {
+            return sendJson(res, 500, { error: '第 ' + (i + 1) + '/' + batches.length + ' 批拆条解析失败' });
+          }
+          items = items.concat(parsed.items);
+        }
+        items.forEach((x) => { delete x.exception; delete x.acceptance; });
       }
-      writeJson(cachePath, parsed.items);
-      writeJson(cacheMetaPath, { promptHash: pHash, model: modelKey, count: parsed.items.length, at: Date.now() });
-      return sendJson(res, 200, { items: parsed.items, promptHash: pHash });
+      writeJson(cachePath, items);
+      writeJson(cacheMetaPath, { promptHash: pHash, model: modelKey, count: items.length, at: Date.now(), batches: batches.length });
+      return sendJson(res, 200, { items: items, promptHash: pHash, batches: batches.length });
     } catch (e) {
       return sendJson(res, 500, { error: e.message });
     }
@@ -1356,8 +1415,7 @@ async function handleApi(req, res, pathname, query) {
           type: it.type || 'field',
           title: it.title || '',
           rule: it.rule || it.content || '',
-          exception: it.exception || '',
-          acceptance: it.acceptance || '',
+          review: '',
           prdRef: it.ref || '',
           keywords: it.keywords || [],
           reason: r.reason || '',
@@ -1445,6 +1503,9 @@ function serveStatic(req, res, pathname) {
 }
 
 const server = http.createServer(async (req, res) => {
+  // 长 PRD 分批拆条可能跑好几轮模型调用，放宽请求超时
+  server.requestTimeout = 0;
+  server.headersTimeout = 0;
   const u = new URL(req.url, 'http://localhost');
   const pathname = u.pathname;
   try {
