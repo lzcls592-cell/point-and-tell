@@ -764,7 +764,7 @@ textarea.short { min-height: 56px; }
 #modal-mask.show { animation: maskIn .2s ease-out; }
 @keyframes maskIn { from { opacity: 0; } to { opacity: 1; } }
 #modal {
-  width: 720px; max-width: 94vw; max-height: 90vh; overflow-y: auto;
+  width: 800px; max-width: 94vw; max-height: 90vh; overflow-y: auto;
   background: var(--panel);
   border: 0;
   border-radius: var(--radius-lg);
@@ -852,7 +852,7 @@ textarea.short { min-height: 56px; }
 
 /* ---------- 聚合模式 ---------- */
 #modal.group-mode {
-  width: 920px;
+  width: 1010px;
   padding: 0;
   overflow: hidden;
   display: flex;
