@@ -167,6 +167,146 @@ function listProjects() {
 
 function saveMeta(id, meta) { writeJson(path.join(projectDir(id), 'meta.json'), meta); }
 
+
+// ---- 表格归属：从 PRD 的 Markdown 解析表格，把行级批注重组成表格批注 ----
+// 不依赖 R-/AC- 编号（原始 PRD 没有），用「章节号 + 文本相似度」匹配。
+function buildTableIndex(prdText) {
+  const lines = String(prdText || '').split('\n');
+  const tables = [];
+  let cur = '';
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const t = raw.trim();
+    if (t.startsWith('#')) cur = t.replace(/^#+\s*/, '').trim();
+    if (!t.startsWith('|')) continue;
+    const hdr = t.replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    let j = i + 1;
+    while (j < lines.length && !lines[j].trim().startsWith('|')) j++;
+    if (j >= lines.length) continue;
+    if (!/^\|[\s:|-]+\|$/.test(lines[j].trim())) continue;
+    const rows = [];
+    let k = j + 1;
+    while (k < lines.length && lines[k].trim().startsWith('|')) {
+      const cells = lines[k].trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      rows.push(cells);
+      k++;
+    }
+    if (!rows.length) { i = k - 1; continue; }
+    const noMatch = cur.match(/^(\d+(?:\.\d+)*)/);
+    tables.push({
+      id: 'T' + String(tables.length + 1).padStart(2, '0'),
+      section: cur,
+      no: noMatch ? noMatch[1] : '',
+      columns: hdr,
+      rows: rows
+    });
+    i = k - 1;
+  }
+  return tables;
+}
+
+// 中文 2-gram 集合，用于相似度（忽略标点与数字）
+function bigramSet(str) {
+  const clean = String(str || '').replace(/[\s*\|`>#_—、，。；：（）()\-\d]/g, '');
+  const set = new Set();
+  for (let i = 0; i < clean.length - 1; i++) set.add(clean.slice(i, i + 2));
+  return set;
+}
+function jaccard(a, b) {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  a.forEach((x) => { if (b.has(x)) inter++; });
+  return inter / (a.size + b.size - inter);
+}
+
+// 给一条批注找最匹配的表格行；返回 {table, rowIndex, score} 或 null
+function matchAnnoToTable(anno, tables) {
+  const ref = String(anno.prdRef || '').trim();
+  let cands = tables.filter((t) => t.no && (ref === t.no || ref.indexOf(t.no) >= 0));
+  if (!cands.length) {
+    // 出处可能是章节名，退化为全表文本匹配
+    cands = tables;
+  }
+  const target = bigramSet((anno.rule || anno.content || '') + ' ' + (anno.title || ''));
+  let best = null;
+  cands.forEach((t) => {
+    t.rows.forEach((cells, ri) => {
+      const sc = jaccard(target, bigramSet(cells.join(' ')));
+      if (!best || sc > best.score) best = { table: t, rowIndex: ri, score: sc };
+    });
+  });
+  return best && best.score >= 0.18 ? best : null;
+}
+
+// 按 (表格, 落点) 重组批注。返回新数组：原条目保留并标 mergedInto，新增 table 批注。
+function regroupTableAnnotations(annos, tables) {
+  if (!tables || !tables.length) return annos;
+  const groups = new Map();
+  annos.forEach((a) => {
+    if (a.type === 'table' || a.mergedInto) return;
+    const m = matchAnnoToTable(a, tables);
+    if (!m) return;
+    const landing = a.level === 'element'
+      ? 'E|' + (a.page || '') + '|' + (a.selector || '')
+      : 'G';
+    const key = m.table.id + '||' + landing;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        table: m.table, level: a.level, page: a.page || '',
+        selector: a.selector || '', selectors: a.selectors || [], items: []
+      });
+    }
+    groups.get(key).items.push({ anno: a, rowIndex: m.rowIndex });
+  });
+
+  const created = [];
+  const now = Date.now();
+  groups.forEach((g) => {
+    if (g.items.length < 2) return;   // 单行不成表，保持原样
+    g.items.sort((x, y) => x.rowIndex - y.rowIndex);
+    const rows = g.items.map((x) => ({
+      cells: (g.table.rows[x.rowIndex] || []).slice(),
+      prdRef: x.anno.prdRef || '',
+      note: ''
+    }));
+    const first = g.items[0].rowIndex + 1;
+    const last = g.items[g.items.length - 1].rowIndex + 1;
+    const rowRange = first === last ? ('第' + first + '行') : ('第' + first + '-' + last + '行');
+    const id = 'tb' + crypto.createHash('md5')
+      .update(g.table.id + '|' + g.items.map((x) => x.anno.id).join(','))
+      .digest('hex').slice(0, 9);
+    const tableAnno = {
+      id,
+      level: g.level,
+      page: g.page,
+      selector: g.selector,
+      selectors: g.selectors,
+      type: 'table',
+      title: g.table.section + (g.level === 'global' ? '（全局）' : ''),
+      rule: g.table.section + '：' + g.items.length + ' 条规则，原表 ' + rowRange + '。',
+      exception: '',
+      acceptance: '',
+      prdRef: g.table.section,
+      table: {
+        tableId: g.table.id,
+        section: g.table.section,
+        columns: g.table.columns,
+        rowRange: rowRange,
+        rows: rows
+      },
+      keywords: [],
+      reason: '表格合并：' + g.table.id + ' · ' + rowRange + ' · ' + g.items.length + ' 行',
+      createdAt: now,
+      updatedAt: now,
+      mergedCount: g.items.length
+    };
+    created.push(tableAnno);
+    g.items.forEach((x) => { x.anno.mergedInto = id; });
+  });
+
+  return annos.concat(created);
+}
+
 function buildAnnotatedHtml(id) {
   const dir = projectDir(id);
   const protoPath = path.join(dir, 'prototype.html');
@@ -1225,11 +1365,25 @@ async function handleApi(req, res, pathname, query) {
         };
         annos.push(anno);
       });
-      writeJson(path.join(projectDir(id), 'annotations.json'), annos);
+      // 表格行批注自动重组：同一张表 + 同一落点合成一条，原条目保留并标 mergedInto
+      let finalAnnos = annos;
+      try {
+        const prdPath = path.join(projectDir(id), 'prd.md');
+        if (fs.existsSync(prdPath)) {
+          const tables = buildTableIndex(fs.readFileSync(prdPath, 'utf8'));
+          finalAnnos = regroupTableAnnotations(annos, tables);
+        }
+      } catch (e) { /* 解析失败不影响主流程，退回原始批注 */ }
+      writeJson(path.join(projectDir(id), 'annotations.json'), finalAnnos);
       const meta = projectMeta(id); meta.updatedAt = now; saveMeta(id, meta);
-      const elementCount = annos.filter((a) => a.level === 'element').length;
-      const globalCount = annos.filter((a) => a.level === 'global').length;
-      return sendJson(res, 200, { total: annos.length, element: elementCount, global: globalCount, annotations: annos });
+      const elementCount = finalAnnos.filter((a) => a.level === 'element').length;
+      const globalCount = finalAnnos.filter((a) => a.level === 'global').length;
+      return sendJson(res, 200, {
+        total: finalAnnos.length, element: elementCount, global: globalCount,
+        table: finalAnnos.filter((a) => a.type === 'table').length,
+        merged: finalAnnos.filter((a) => a.mergedInto).length,
+        annotations: finalAnnos
+      });
     } catch (e) {
       return sendJson(res, 500, { error: e.message });
     }
