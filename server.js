@@ -4,6 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+// 绑定规则的唯一执行器：阈值、层级、兜底、合并全部来自 prompts/bind.md
+const bindEngine = require('./bind-engine');
 
 const ROOT = __dirname;
 const DATA_DIR = path.join(ROOT, 'data');
@@ -169,68 +171,7 @@ function saveMeta(id, meta) { writeJson(path.join(projectDir(id), 'meta.json'), 
 
 
 
-// 归一化：去标点、空白，转小写
-function normText(str) {
-  return String(str || "").replace(/[\s*\|`>#_—、，。；：（）()\-\/]/g, "").toLowerCase();
-}
-
-// 单个关键词与元素文字的匹配度（0-1）
-// 完全一致 = 1；包含关系 0.8~1；否则按 2-gram Jaccard
-function kwScore(kw, text) {
-  const k = normText(kw), t = normText(text);
-  if (!k || !t) return 0;
-  if (k === t) return 1;
-  if (t.indexOf(k) >= 0) return 0.8 + 0.2 * (k.length / t.length);
-  if (k.indexOf(t) >= 0 && t.length >= 2) return 0.8 + 0.2 * (t.length / k.length);
-  return jaccard(bigramSet(k), bigramSet(t));
-}
-
-// 一条批注与一个元素的匹配度：取所有关键词里的最高分
-function annoElementScore(anno, el) {
-  const text = (el.text || "") + " " + (el.placeholder || "");
-  let best = 0;
-  (anno.keywords || []).forEach(function (k) { best = Math.max(best, kwScore(k, text)); });
-  if (!best && anno.title) best = kwScore(anno.title, text) * 0.9;
-  return best;
-}
-
-// 把匹配度不足阈值的元素级批注降为全局，避免硬绑到不相干控件上
-function downgradeWeakBindings(annos, elements, threshold) {
-  const lim = threshold == null ? 0.8 : threshold;
-  // 同一个 selector 在不同页面可能指向不同元素，全部收进来，取最高分、
-  // 并优先同页面，避免拿错候选把合理绑定误降级
-  const bySel = {};
-  (elements || []).forEach(function (el) {
-    const sels = (el.selectors && el.selectors.length) ? el.selectors : [el.selector];
-    sels.forEach(function (x) {
-      if (!x) return;
-      (bySel[x] = bySel[x] || []).push(el);
-    });
-  });
-  let n = 0;
-  annos.forEach(function (a) {
-    if (a.level !== "element" || !a.selector || a.type === "table") return;
-    const cands = bySel[a.selector];
-    if (!cands || !cands.length) return;
-    const samePage = cands.filter(function (el) {
-      return !a.page || !el.page || el.page === a.page;
-    });
-    const pool = samePage.length ? samePage : cands;
-    let score = 0;
-    pool.forEach(function (el) { score = Math.max(score, annoElementScore(a, el)); });
-    if (score < lim) {
-      a.level = "global";
-      a.page = "";
-      a.selector = "";
-      a.selectors = [];
-      a.downgraded = true;
-      a.downgradeScore = Math.round(score * 100);
-      a.reason = (a.reason ? a.reason + "；" : "") + "匹配度 " + Math.round(score * 100) + "% < 80%，转全局";
-      n++;
-    }
-  });
-  return n;
-}
+// 批注绑定（打分、层级、兜底、合并）已全部迁到 bind-engine.js，改规则只改 prompts/bind.md
 
 // 长 PRD 分批：按二级标题切，单节过大再按三级标题细分，最后合并到 maxChars
 function splitPrdBatches(text, maxChars) {
@@ -306,7 +247,7 @@ function buildTableIndex(prdText) {
   return tables;
 }
 
-// 中文 2-gram 集合，用于相似度（忽略标点与数字）
+// 中文 2-gram，仅用于 PRD 表格行匹配（忽略数字）；元素绑定走 bind-engine 的实现
 function bigramSet(str) {
   const clean = String(str || '').replace(/[\s*\|`>#_—、，。；：（）()\-\d]/g, '');
   const set = new Set();
@@ -1455,7 +1396,9 @@ async function handleApi(req, res, pathname, query) {
     }));
     try {
       const raw = await callDeepSeek(modelKey, [
-        { role: 'system', content: loadPrompt('align-all', id, { PAGES: pagesFromElements(elements) }) },
+        { role: 'system', content: loadPrompt('align-all', id, {
+          BIND_RULES: bindEngine.renderProse(bindEngine.loadSkill(id), { PAGES: pagesFromElements(elements) })
+        }) },
         { role: 'user', content: JSON.stringify({ items: itemsInput, elements: elementsInput }) }
       ], { json: true, max_tokens: 24576 });
       const parsed = extractJson(raw);
@@ -1487,18 +1430,35 @@ async function handleApi(req, res, pathname, query) {
         };
         annos.push(anno);
       });
-      // 匹配度不足 80% 的元素级批注降为全局，避免硬绑
-      let downgraded = 0;
-      try { downgraded = downgradeWeakBindings(annos, elements, 0.8); } catch (e) { /* 打分失败则保留原判 */ }
-      // 表格行批注自动重组：同一张表 + 同一落点合成一条，原条目保留并标 mergedInto
+      // ---- 绑定：三段全部由 prompts/bind.md 驱动 ----
+      const skill = bindEngine.loadSkill(id);
       let finalAnnos = annos;
+      let bindStats = {};
       try {
-        const prdPath = path.join(projectDir(id), 'prd.md');
-        if (fs.existsSync(prdPath)) {
-          const tables = buildTableIndex(fs.readFileSync(prdPath, 'utf8'));
-          finalAnnos = regroupTableAnnotations(annos, tables);
-        }
-      } catch (e) { /* 解析失败不影响主流程，退回原始批注 */ }
+        // ① 丢掉验收类内容（验收不挂在批注上）
+        const droppedRes = bindEngine.dropAcceptance(finalAnnos, skill);
+        // ② 校验已有绑定 / 字面命中直接绑 / 明显全局转全局 / 聚集度封顶
+        const boundRes = bindEngine.bindBySkill(droppedRes.annos, elements, skill);
+        finalAnnos = boundRes.annos;
+        bindStats = Object.assign({ dropped: droppedRes.dropped }, boundRes.stats);
+        // ③ 表格行按（同一张表 + 同一落点）重组
+        try {
+          const prdPath = path.join(projectDir(id), 'prd.md');
+          if (fs.existsSync(prdPath)) {
+            const tables = buildTableIndex(fs.readFileSync(prdPath, 'utf8'));
+            finalAnnos = regroupTableAnnotations(finalAnnos, tables);
+          }
+        } catch (e) { /* 表格解析失败不影响主流程 */ }
+        // ④ 同一元素、同一章节的多条规则合成一条，不拆散
+        const mergedRes = bindEngine.mergeSameContext(finalAnnos, skill);
+        finalAnnos = mergedRes.annos;
+        bindStats.mergedSameContext = mergedRes.merged;
+        bindStats.mergeGroups = mergedRes.groups;
+        bindStats.skillHash = skill.hash;
+        bindStats.skillVersion = skill.meta.version;
+      } catch (e) {
+        bindStats = { error: e.message };
+      }
       writeJson(path.join(projectDir(id), 'annotations.json'), finalAnnos);
       const meta = projectMeta(id); meta.updatedAt = now; saveMeta(id, meta);
       const elementCount = finalAnnos.filter((a) => a.level === 'element').length;
@@ -1507,7 +1467,7 @@ async function handleApi(req, res, pathname, query) {
         total: finalAnnos.length, element: elementCount, global: globalCount,
         table: finalAnnos.filter((a) => a.type === 'table').length,
         merged: finalAnnos.filter((a) => a.mergedInto).length,
-        downgraded: downgraded,
+        bind: bindStats,
         annotations: finalAnnos
       });
     } catch (e) {
