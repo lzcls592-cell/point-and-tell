@@ -176,8 +176,9 @@ function buildAnnotatedHtml(id) {
   const annotations = loadAnnotations(id);
 
   // 元素级批注按顺序编号，全局级不占号
-  const elemAnnos = annotations.filter((a) => a.level !== 'global' && a.selector);
-  const globalAnnos = annotations.filter((a) => a.level === 'global');
+  const visibleAnnos = annotations.filter((a) => !a.mergedInto);
+  const elemAnnos = visibleAnnos.filter((a) => a.level !== 'global' && a.selector);
+  const globalAnnos = visibleAnnos.filter((a) => a.level === 'global');
   const numbered = elemAnnos.map((a, i) => ({ ...a, _no: i + 1 }));
   // 按 page+selector 聚合（与 public/app.js 的 buildGroups 保持一致）
   const groupMap = new Map();
@@ -511,6 +512,13 @@ html,body{margin:0;padding:0;height:100%;
   font-variant-numeric:tabular-nums;margin-right:8px;vertical-align:middle}
 .rv-card .rv-title{font-size:14px;font-weight:800;display:inline;line-height:1.5}
 .rv-card .rv-ref{float:right;font-size:10px;font-weight:700;color:#9A90A6;margin-left:8px}
+.rv-table-wrap{margin-top:10px;border:1px solid rgba(139,127,212,.25);border-radius:12px;overflow:hidden}
+.rv-table-cap{background:#8B7FD4;color:#fff;padding:6px 10px;font-size:11px;font-weight:800}
+.rv-table-scroll{max-height:320px;overflow:auto}
+.rv-table{width:100%;border-collapse:collapse;font-size:11px;line-height:1.45}
+.rv-table th{position:sticky;top:0;background:#F3E6F7;color:#5C4FA8;text-align:left;padding:6px 7px;font-weight:800;white-space:nowrap}
+.rv-table td{border-top:1px solid rgba(139,127,212,.14);padding:6px 7px;vertical-align:top;word-break:break-word}
+.rv-table tbody tr:nth-child(even){background:rgba(139,127,212,.05)}
 .rv-group{margin-bottom:14px;border-radius:20px;transition:box-shadow .3s}
 .rv-group.active{box-shadow:0 0 0 3px rgba(139,127,212,.45)}
 .rv-group-head{display:flex;align-items:center;gap:8px;padding:12px 14px;background:#fff;
@@ -627,11 +635,22 @@ const REVIEW_SHELL_SCRIPT = `
     var parts=a.page.split(/[\\/·]/).map(function(x){return x.trim()}).filter(Boolean);
     return parts.some(function(p){return p.indexOf(curPage)>=0||curPage.indexOf(p)>=0});
   }
+  function tableHtml(t){
+    if(!t)return '';
+    var cols=(t.columns||[]).map(function(c){return '<th>'+esc(c)+'</th>'}).join('')+'<th>评审意见</th>';
+    var body=(t.rows||[]).map(function(r){
+      var cells=(r.cells||[]).map(function(c){return '<td>'+esc(c)+'</td>'}).join('');
+      return '<tr>'+cells+'<td>'+esc(r.note||'')+'</td></tr>';
+    }).join('');
+    return '<div class="rv-table-wrap"><div class="rv-table-cap">表格 '+esc(t.tableId||'')+' · '+((t.rows||[]).length)+' 行 · '+esc(t.rowRange||'')+'</div>'+
+      '<div class="rv-table-scroll"><table class="rv-table"><thead><tr>'+cols+'</tr></thead><tbody>'+body+'</tbody></table></div></div>';
+  }
   function cardHtml(a,withNo){
     var no=withNo?'<span class="rv-no">'+a._no+'</span>':'';
-    return '<div class="rv-card" data-no="'+(a._no||'')+'" data-id="'+esc(a.id)+'">'+
+    return '<div class="rv-card'+(a.table?' rv-table-card':'')+'" data-no="'+(a._no||'')+'" data-id="'+esc(a.id)+'">'+
       '<div><span class="rv-ref">'+(a.prdRef?'PRD '+esc(a.prdRef):'')+'</span>'+no+'<span class="rv-title">'+esc(a.title||'（无标题）')+'</span></div>'+
       sec('规则',a.rule,'rule')+sec('异常态',a.exception,'exc')+sec('验收点',a.acceptance,'acc')+
+      tableHtml(a.table)+
       (a.reason?'<div class="rv-sec"><div class="lb">归位依据</div><div class="tx">'+esc(a.reason)+'</div></div>':'')+
       '</div>';
   }

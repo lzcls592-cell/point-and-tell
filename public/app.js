@@ -6,7 +6,8 @@ const ANNO_TYPES = {
   state: { label: '异常态/状态', color: '#3E9B88' },
   metric: { label: '数据口径', color: '#F2A65A' },
   permission: { label: '权限可见', color: '#D4526A' },
-  version: { label: '版本关联', color: '#9A90A6' }
+  version: { label: '版本关联', color: '#9A90A6' },
+  table: { label: '表格规则', color: '#3E9B88' }
 };
 
 let currentId = null;
@@ -22,6 +23,10 @@ let splitItems = [];
 let scannedElements = [];
 let alignMatches = [];
 
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, (c) =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
 const $ = (id) => document.getElementById(id);
 const frame = $('proto-frame');
 
@@ -228,11 +233,14 @@ async function saveAnnotations() {
 function renderTypeGrid() {
   const grid = $('type-grid');
   grid.innerHTML = '';
+  const locked = !!editingTable;
   Object.keys(ANNO_TYPES).forEach((k) => {
+    if (locked && k !== 'table') return;
     const d = document.createElement('div');
-    d.className = 'type-opt' + (k === currentType ? ' active' : '');
+    d.className = 'type-opt' + (k === currentType ? ' active' : '') + (locked ? ' locked' : '');
     d.textContent = ANNO_TYPES[k].label;
     d.onclick = () => {
+      if (locked) return;
       currentType = k;
       renderTypeGrid();
     };
@@ -272,6 +280,70 @@ function currentAnno() {
   return annotations.find((x) => x.id === groupCtx.cur) || null;
 }
 
+/* ---------- 表格批注：可编辑表格 ---------- */
+let editingTable = null;   // 当前编辑器里的表格数据副本
+
+function renderTableEditor(tbl) {
+  const wrap = $('table-field');
+  if (!tbl) { wrap.style.display = 'none'; editingTable = null; return; }
+  wrap.style.display = '';
+  editingTable = JSON.parse(JSON.stringify(tbl));
+  $('table-hint').textContent = editingTable.section ? '· ' + editingTable.section : '';
+  const cols = editingTable.columns || [];
+  $('ann-table-head').innerHTML = '<tr>' +
+    cols.map((c) => '<th>' + escHtml(c) + '</th>').join('') + '<th>评审意见</th></tr>';
+  renderTableRows();
+}
+
+// 把编辑中的表格写回当前批注（单条/聚合模式都适用）
+function syncTableToAnno() {
+  if (!editingTable) return;
+  const a = groupCtx ? currentAnno() : annotations.find((x) => x.id === editingId);
+  if (!a) return;
+  a.table = JSON.parse(JSON.stringify(editingTable));
+  a.updatedAt = Date.now();
+}
+
+function renderTableRows() {
+  const body = $('ann-table-body');
+  if (!editingTable) { body.innerHTML = ''; return; }
+  body.innerHTML = '';
+  editingTable.rows.forEach((r, i) => {
+    const tr = document.createElement('tr');
+    (r.cells || []).forEach((cell, ci) => {
+      const td = document.createElement('td');
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.value = cell || '';
+      inp.dataset.row = i; inp.dataset.col = ci;
+      inp.title = cell || '';
+      inp.oninput = () => {
+        editingTable.rows[i].cells[ci] = inp.value;
+        syncTableToAnno(); scheduleSave();
+      };
+      td.appendChild(inp); tr.appendChild(td);
+    });
+    const tdNote = document.createElement('td');
+    const note = document.createElement('input');
+    note.type = 'text';
+    note.className = 'table-note';
+    note.value = r.note || '';
+    note.placeholder = '写意见…';
+    note.oninput = () => { editingTable.rows[i].note = note.value; syncTableToAnno(); scheduleSave(); };
+    tdNote.appendChild(note); tr.appendChild(tdNote);
+    const tdDel = document.createElement('td');
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'table-del'; del.textContent = '×';
+    del.title = '删除此行';
+    del.onclick = () => {
+      editingTable.rows.splice(i, 1);
+      syncTableToAnno(); renderTableRows(); scheduleSave();
+    };
+    tdDel.appendChild(del); tr.appendChild(tdDel);
+    body.appendChild(tr);
+  });
+}
+
 function fillEditor(a) {
   if (!a) return;
   currentType = a.type || 'field';
@@ -280,11 +352,12 @@ function fillEditor(a) {
   $('ann-exception').value = a.exception || '';
   $('ann-acceptance').value = a.acceptance || '';
   $('ann-prdref').value = a.prdRef || '';
+  renderTableEditor(a.table || null);
   renderTypeGrid();
 }
 
 function readEditor() {
-  return {
+  const v = {
     type: currentType,
     title: $('ann-title').value.trim(),
     rule: $('ann-rule').value.trim(),
@@ -292,6 +365,8 @@ function readEditor() {
     acceptance: $('ann-acceptance').value.trim(),
     prdRef: $('ann-prdref').value.trim()
   };
+  if (editingTable) v.table = JSON.parse(JSON.stringify(editingTable));
+  return v;
 }
 
 function scheduleSave(immediate) {
@@ -306,9 +381,10 @@ function flushCurrent() {
   const a = currentAnno();
   if (!a) return false;
   const v = readEditor();
+  const sameTable = JSON.stringify(a.table || null) === JSON.stringify(v.table || null);
   const same = a.type === v.type && (a.title || '') === v.title &&
     (a.rule || a.content || '') === v.rule && (a.exception || '') === v.exception &&
-    (a.acceptance || '') === v.acceptance && (a.prdRef || '') === v.prdRef;
+    (a.acceptance || '') === v.acceptance && (a.prdRef || '') === v.prdRef && sameTable;
   if (same) return false;
   a.type = v.type;
   a.title = v.title;
@@ -316,6 +392,7 @@ function flushCurrent() {
   a.exception = v.exception;
   a.acceptance = v.acceptance;
   a.prdRef = v.prdRef;
+  if (v.table) a.table = v.table;
   a.updatedAt = Date.now();
   scheduleSave();
   renderGroupList();
@@ -492,6 +569,7 @@ async function saveAnnotation() {
       a.type = v.type; a.title = v.title;
       a.rule = v.rule; a.exception = v.exception; a.acceptance = v.acceptance;
       a.prdRef = v.prdRef;
+      if (v.table) a.table = v.table;
       a.updatedAt = Date.now();
     }
   } else {
@@ -503,6 +581,7 @@ async function saveAnnotation() {
       selectors: pendingSel.selectors,
       type: v.type, title: v.title, rule: v.rule,
       exception: v.exception, acceptance: v.acceptance, prdRef: v.prdRef,
+      table: v.table || undefined,
       createdAt: Date.now(), updatedAt: Date.now()
     });
   }
@@ -541,6 +620,17 @@ async function deleteCurrentAnnotation() {
   updateSaveLabel();
   await saveAnnotations();
 }
+function tableCardHtml(a) {
+  if (!a.table) return '';
+  const t = a.table;
+  const rows = (t.rows || []).slice(0, 4).map((r) =>
+    '<div class="tc-row">' + (r.cells || []).map((c) => '<span>' + escHtml(c) + '</span>').join('') + '</div>').join('');
+  return '<div class="table-card"><div class="tc-head">表格 ' + escHtml(t.tableId || '') +
+    ' · ' + (t.rows || []).length + ' 行 · ' + escHtml(t.rowRange || '') + '</div>' +
+    '<div class="tc-cols">' + (t.columns || []).map((c) => '<span>' + escHtml(c) + '</span>').join('') + '</div>' +
+    rows + ((t.rows || []).length > 4 ? '<div class="tc-more">…其余 ' + ((t.rows || []).length - 4) + ' 行点开查看</div>' : '') + '</div>';
+}
+
 function annCard(a, gno) {
   const t = ANNO_TYPES[a.type] || { label: a.type || '未分类', color: '#888780' };
   const card = document.createElement('div');
@@ -580,6 +670,11 @@ function annCard(a, gno) {
     line.appendChild(document.createTextNode(val));
     body.appendChild(line);
   });
+  if (a.table) {
+    const tw = document.createElement('div');
+    tw.innerHTML = tableCardHtml(a);
+    body.appendChild(tw.firstChild);
+  }
   card.querySelector('.ann-ref').textContent = a.prdRef ? ('来源：' + a.prdRef) : '';
   card.querySelector('.a-locate').onclick = () => { switchTab('proto'); postToFrame({ type: 'anno:highlight', id: a.id }); };
   card.querySelector('.a-edit').onclick = () => openModal('edit', a);
@@ -628,16 +723,17 @@ function groupBlock(g, items) {
 function renderList() {
   const box = $('list-container');
   const stat = $('list-stat');
-  if (!annotations.length) {
+  if (!annotations.some((a) => !a.mergedInto)) {
     if (stat) stat.textContent = '';
     box.innerHTML = '<div class="empty-hint">暂无批注</div>';
     return;
   }
-  const placed = annotations.filter((a) => a.level !== 'global' && a.selector);
-  const loose = annotations.filter((a) => a.level === 'global' || !a.selector);
+  const placed = annotations.filter((a) => !a.mergedInto && a.level !== 'global' && a.selector);
+  const loose = annotations.filter((a) => !a.mergedInto && (a.level === 'global' || !a.selector));
   const groups = buildGroups(placed);
   const hit = (a) => !currentFilter || a.type === currentFilter;
-  if (stat) stat.textContent = groups.length + ' 个控件 · ' + annotations.length + ' 条规则';
+  const visible = annotations.filter((a) => !a.mergedInto);
+  if (stat) stat.textContent = groups.length + ' 个控件 · ' + visible.length + ' 条规则';
   box.innerHTML = '';
   let shown = 0;
   groups.forEach((g) => {
@@ -1139,6 +1235,12 @@ $('btn-anno-save').onclick = saveAnnotation;
 $('btn-anno-cancel').onclick = closeModal;
 $('btn-anno-del').onclick = deleteCurrentAnnotation;
 $('btn-anno-add-here').onclick = addAnnotationHere;
+$('btn-table-addrow').onclick = () => {
+  if (!editingTable) return;
+  const n = (editingTable.columns || []).length;
+  editingTable.rows.push({ cells: Array(n).fill(''), note: '' });
+  syncTableToAnno(); renderTableRows(); scheduleSave();
+};
 $('modal-mask').onclick = (e) => { if (e.target === $('modal-mask')) closeModal(); };
 // 切页/关页面前兜底落盘，避免自动保存的改动丢失
 window.addEventListener('beforeunload', () => {
