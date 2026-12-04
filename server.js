@@ -169,6 +169,69 @@ function saveMeta(id, meta) { writeJson(path.join(projectDir(id), 'meta.json'), 
 
 
 
+// 归一化：去标点、空白，转小写
+function normText(str) {
+  return String(str || "").replace(/[\s*\|`>#_—、，。；：（）()\-\/]/g, "").toLowerCase();
+}
+
+// 单个关键词与元素文字的匹配度（0-1）
+// 完全一致 = 1；包含关系 0.8~1；否则按 2-gram Jaccard
+function kwScore(kw, text) {
+  const k = normText(kw), t = normText(text);
+  if (!k || !t) return 0;
+  if (k === t) return 1;
+  if (t.indexOf(k) >= 0) return 0.8 + 0.2 * (k.length / t.length);
+  if (k.indexOf(t) >= 0 && t.length >= 2) return 0.8 + 0.2 * (t.length / k.length);
+  return jaccard(bigramSet(k), bigramSet(t));
+}
+
+// 一条批注与一个元素的匹配度：取所有关键词里的最高分
+function annoElementScore(anno, el) {
+  const text = (el.text || "") + " " + (el.placeholder || "");
+  let best = 0;
+  (anno.keywords || []).forEach(function (k) { best = Math.max(best, kwScore(k, text)); });
+  if (!best && anno.title) best = kwScore(anno.title, text) * 0.9;
+  return best;
+}
+
+// 把匹配度不足阈值的元素级批注降为全局，避免硬绑到不相干控件上
+function downgradeWeakBindings(annos, elements, threshold) {
+  const lim = threshold == null ? 0.8 : threshold;
+  // 同一个 selector 在不同页面可能指向不同元素，全部收进来，取最高分、
+  // 并优先同页面，避免拿错候选把合理绑定误降级
+  const bySel = {};
+  (elements || []).forEach(function (el) {
+    const sels = (el.selectors && el.selectors.length) ? el.selectors : [el.selector];
+    sels.forEach(function (x) {
+      if (!x) return;
+      (bySel[x] = bySel[x] || []).push(el);
+    });
+  });
+  let n = 0;
+  annos.forEach(function (a) {
+    if (a.level !== "element" || !a.selector || a.type === "table") return;
+    const cands = bySel[a.selector];
+    if (!cands || !cands.length) return;
+    const samePage = cands.filter(function (el) {
+      return !a.page || !el.page || el.page === a.page;
+    });
+    const pool = samePage.length ? samePage : cands;
+    let score = 0;
+    pool.forEach(function (el) { score = Math.max(score, annoElementScore(a, el)); });
+    if (score < lim) {
+      a.level = "global";
+      a.page = "";
+      a.selector = "";
+      a.selectors = [];
+      a.downgraded = true;
+      a.downgradeScore = Math.round(score * 100);
+      a.reason = (a.reason ? a.reason + "；" : "") + "匹配度 " + Math.round(score * 100) + "% < 80%，转全局";
+      n++;
+    }
+  });
+  return n;
+}
+
 // 长 PRD 分批：按二级标题切，单节过大再按三级标题细分，最后合并到 maxChars
 function splitPrdBatches(text, maxChars) {
   const lines = String(text || '').split('\n');
@@ -1136,6 +1199,7 @@ async function handleApi(req, res, pathname, query) {
     return sendJson(res, 200, {
       hasKey: !!DEEPSEEK_API_KEY,
       defaultModel: DEFAULT_MODEL_KEY,
+      pageMap: PAGE_MAP,
       models: Object.keys(MODEL_OPTIONS).map((k) => ({ key: k, label: MODEL_OPTIONS[k].label, model: MODEL_OPTIONS[k].model }))
     });
   }
@@ -1423,6 +1487,9 @@ async function handleApi(req, res, pathname, query) {
         };
         annos.push(anno);
       });
+      // 匹配度不足 80% 的元素级批注降为全局，避免硬绑
+      let downgraded = 0;
+      try { downgraded = downgradeWeakBindings(annos, elements, 0.8); } catch (e) { /* 打分失败则保留原判 */ }
       // 表格行批注自动重组：同一张表 + 同一落点合成一条，原条目保留并标 mergedInto
       let finalAnnos = annos;
       try {
@@ -1440,11 +1507,40 @@ async function handleApi(req, res, pathname, query) {
         total: finalAnnos.length, element: elementCount, global: globalCount,
         table: finalAnnos.filter((a) => a.type === 'table').length,
         merged: finalAnnos.filter((a) => a.mergedInto).length,
+        downgraded: downgraded,
         annotations: finalAnnos
       });
     } catch (e) {
       return sendJson(res, 500, { error: e.message });
     }
+  }
+
+  // 单条批注更新：把全局批注绑到某个元素，或改回全局
+  if (/^\/api\/projects\/[^/]+\/annotations\/[^/]+$/.test(pathname) && (req.method === "PATCH" || req.method === "PUT")) {
+    const aid = seg[4];
+    const body = await readJsonBody(req);
+    const list = loadAnnotations(id);
+    const target = list.find((a) => a.id === aid);
+    if (!target) return sendJson(res, 404, { error: "批注不存在" });
+    if (body.level === "element") {
+      if (!body.selector) return sendJson(res, 400, { error: "缺少 selector" });
+      target.level = "element";
+      target.selector = body.selector;
+      target.selectors = (body.selectors && body.selectors.length) ? body.selectors : [body.selector];
+      target.page = body.page || "";
+      delete target.downgraded;
+      delete target.downgradeScore;
+    } else if (body.level === "global") {
+      target.level = "global";
+      target.selector = "";
+      target.selectors = [];
+      target.page = "";
+    }
+    if (typeof body.review === "string") target.review = body.review;
+    target.updatedAt = Date.now();
+    writeJson(path.join(projectDir(id), "annotations.json"), list);
+    const pmeta = projectMeta(id); pmeta.updatedAt = Date.now(); saveMeta(id, pmeta);
+    return sendJson(res, 200, { ok: true, annotation: target });
   }
 
   // 批注读写

@@ -1136,3 +1136,50 @@ button.primary.big {
 .table-card .tc-row { border-top: 1px solid var(--border); }
 .table-card .tc-row span, .table-card .tc-cols span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .table-card .tc-more { padding: 5px 9px; color: var(--muted); font-style: italic; }
+
+/* ---------- 批注清单分段 + 全局批注管理 ---------- */
+#list-seg { display: flex; gap: 8px; margin-bottom: 14px; }
+.list-seg-btn {
+  flex: 1; border: 0; border-radius: 12px; padding: 10px 14px;
+  background: var(--panel); color: var(--muted); font-family: inherit; font-size: 13px;
+  font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 7px;
+  box-shadow: var(--shadow-sm);
+  transition: transform .2s var(--spring), background .18s, color .18s, box-shadow .18s;
+}
+.list-seg-btn:hover { transform: translateY(-2px); color: var(--ink); box-shadow: var(--shadow); }
+.list-seg-btn.active { background: var(--purple); color: #fff; box-shadow: 0 4px 0 rgba(92,79,168,.24); }
+:root[data-theme="dark"] .list-seg-btn.active { color: #211B27; }
+.list-seg-btn .seg-n {
+  min-width: 22px; padding: 1px 7px; border-radius: 8px; font-size: 11px;
+  background: rgba(43,40,54,.09); color: inherit;
+}
+.list-seg-btn.active .seg-n { background: var(--yellow, #F8C73F); color: #2B2836; }
+
+#global-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+#global-search {
+  flex: 1; min-width: 180px; padding: 9px 13px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--panel); color: var(--ink);
+  font-family: inherit; font-size: 12px; outline: none;
+}
+#global-search:focus { border-color: var(--purple); box-shadow: 0 0 0 3px rgba(139,127,212,.16); }
+.global-tip { font-size: 11px; color: var(--muted); }
+.global-tip.ok { color: var(--mint, #3E9B88); font-weight: 800; }
+
+.g-card {
+  background: var(--panel); border-radius: var(--radius); padding: 14px 16px;
+  margin-bottom: 10px; box-shadow: var(--shadow-sm);
+  transition: transform .2s var(--spring), box-shadow .2s ease;
+}
+.g-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+.g-head { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+.g-head .ann-tag { flex-shrink: 0; }
+.g-title { font-size: 13px; font-weight: 800; color: var(--ink); flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-ref { font-size: 10px; font-weight: 700; color: var(--muted); flex-shrink: 0;
+  max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-rule { font-size: 12px; line-height: 1.6; color: var(--ink); opacity: .82;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.g-flag { margin-top: 7px; font-size: 11px; font-weight: 700; color: #B4622F;
+  background: rgba(242,166,90,.18); display: inline-block; padding: 3px 9px; border-radius: 7px; }
+.g-actions { display: flex; gap: 8px; margin-top: 11px; }
+.g-actions button { padding: 6px 13px; font-size: 12px; border-radius: 9px; }

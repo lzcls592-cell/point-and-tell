@@ -562,7 +562,8 @@
       type: 'anno:picked',
       selector: sels[0] || '',
       selectors: sels,
-      text: textOf(el)
+      text: textOf(el),
+      hash: location.hash || ''
     }, '*');
     stopPick();
   }
