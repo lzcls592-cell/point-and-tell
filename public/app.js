@@ -802,7 +802,8 @@ async function loadConfig() {
       sel.appendChild(o);
     });
     sel.value = currentModel;
-    if (!c.hasKey) $('ai-status').textContent = '未配置 DeepSeek API key，AI 功能不可用';
+    if (!c.hasKey) $('btn-gen-all').disabled = true;
+    if (!c.hasKey) $('gen-status').textContent = '未配置 DeepSeek API key，AI 功能不可用';
   } catch (e) {
     console.error('加载配置失败', e);
   }
