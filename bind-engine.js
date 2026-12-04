@@ -188,14 +188,21 @@ function dropAcceptance(annos, skill) {
   const cfg = (skill.meta.drop) || {};
   const refs = cfg.refIncludes || [];
   const titles = cfg.titles || [];
+  const bodies = cfg.bodyIncludes || [];
   const kept = [];
   const dropped = [];
   annos.forEach(function (a) {
     const ref = String(a.prdRef || '');
     const title = String(a.title || '');
+    const rule = String(a.rule || '');
+    const reason = String(a.reason || '');
     const hitRef = refs.some(function (r) { return r && ref.indexOf(r) >= 0; });
     const hitTitle = titles.some(function (t) { return t && title.indexOf(t) >= 0; });
-    if (hitRef || hitTitle) { dropped.push(a); return; }
+    // 正文主体讲验收（标题里只是顺带提一句的不算）
+    const hitBody = bodies.some(function (b) { return b && rule.indexOf(b) >= 0; });
+    // 模型按约定标了「验收类，不批注」的，直接剔除
+    const hitMark = reason.indexOf('验收类') >= 0 && reason.indexOf('不批注') >= 0;
+    if (hitRef || hitTitle || hitBody || hitMark) { dropped.push(a); return; }
     kept.push(a);
   });
   return { annos: kept, dropped: dropped.length };
@@ -372,11 +379,15 @@ function mergeSameContext(annos, skill) {
   const maxRuleLen = cfg.maxRuleLen || 120;
   const depth = cfg.chapterDepth || 2;
 
+  const byModule = cfg.byModule !== false;
   const groups = {};
   const order = [];
   annos.forEach(function (a) {
     if (a.mergedInto || a.type === 'table' || a.level !== 'element' || !a.selector) return;
-    const key = (a.page || '') + '|' + a.selector + '|' + chapterKey(a.prdRef, depth);
+    // 优先按模型给的 module 分组：文档里被段落隔开的同模块规则，靠这一条并到一起。
+    // 没有 module 时退回章节号，保证老数据也能合。
+    const mod = byModule && a.module ? normText(a.module) : '';
+    const key = (a.page || '') + '|' + a.selector + '|' + (mod || chapterKey(a.prdRef, depth));
     if (!groups[key]) { groups[key] = []; order.push(key); }
     groups[key].push(a);
   });
@@ -416,6 +427,7 @@ function mergeSameContext(annos, skill) {
       reason: '同元素同章节合并 ' + list.length + ' 条',
       bindTier: first.bindTier || 'context',
       bindScore: first.bindScore,
+      module: first.module || '',
       mergedParts: parts.length,
       parts: parts,
       createdAt: first.createdAt || Date.now(),

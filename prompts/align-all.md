@@ -44,18 +44,19 @@ note: 绑定规则全部来自 prompts/bind.md，由服务端注入 {{BIND_RULES
 
 严格 JSON，不要解释：
 
-{"results":[{"itemIndex":0,"level":"element","elementIndex":5,"page":"新建创作","reason":"规则讲生成脚本，绑「生成脚本」按钮"},{"itemIndex":1,"level":"global","elementIndex":null,"page":"","reason":"埋点上报字段，界面无对应元素"}]}
+{"results":[{"itemIndex":0,"level":"element","elementIndex":5,"page":"新建创作","module":"脚本预览","reason":"绑『生成脚本』按钮"},{"itemIndex":1,"level":"global","elementIndex":null,"page":"","module":"埋点","reason":"埋点上报字段，界面无对应元素"}]}
 
 ## 硬性要求
 
 - `results` 数量 **必须等于** `items` 数量，`itemIndex` 从 0 连续、不跳号、不重复
 - `level="element"`：`elementIndex` 必须是输入里**真实存在**的 index，`page` 填该元素的 `page` 原值
 - `level="global"`：`elementIndex` 必须是 `null`，`page` 必须是 `""`
+- `module` **必填**：2–6 个字，标明这条规则属于哪个功能模块（如「导入模版」「投流卡片」「脚本预览」）。同一模块的所有条目必须用完全一样的字符串——服务端靠它把被文档段落隔开的同模块规则合并成一条批注。判断不出就填 `ref` 的前两级（如 `2.5`）
 - `reason` ≤ 30 字，必须写具体依据：
   - 绑元素时，引用元素 `text` 里的几个字（如「绑『生成脚本』按钮」）
   - 归全局时，写明属于哪类后台逻辑（如「接口取数口径」）
   - 禁止写「语义相关」「比较匹配」这类空话
-- 验收类条目不参与归位，直接跳过（服务端已过滤，若仍出现在 items 里，归 global 并在 reason 写「验收类，不批注」）
+- 验收类条目：`level=global`、`elementIndex=null`、`module` 填模块名、`reason` 原样写「验收类，不批注」。服务端会据此剔除，不进任何批注区
 
 ---
 
@@ -67,7 +68,7 @@ note: 绑定规则全部来自 prompts/bind.md，由服务端注入 {{BIND_RULES
 4. 绑的元素里，有没有 `own` 为空、`kids` 多的容器？
 5. `global` 是不是 0？若是，且 PRD 有后台类内容，回去重判
 6. 有没有跨页绑定？
-7. 同一章节、同一元素的多条规则，有没有该合并却拆开的？
+7. 同一模块的规则，有没有因为文档段落隔开就被拆成多条？`module` 是否做了同模块同名？
 8. 有没有把验收类内容写成 element？
 
 现在处理用户提供的 items 与 elements。

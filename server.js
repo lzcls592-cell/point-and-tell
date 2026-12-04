@@ -1425,6 +1425,8 @@ async function handleApi(req, res, pathname, query) {
           review: '',
           prdRef: it.ref || '',
           keywords: it.keywords || [],
+          // 模型给的模块标签：同名模块会被合成一条批注，哪怕文档里隔着好几段
+          module: String(r.module || it.module || '').trim(),
           reason: r.reason || '',
           createdAt: now, updatedAt: now
         };
