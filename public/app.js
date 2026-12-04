@@ -345,7 +345,7 @@ function renderTableEditor(tbl) {
   $('table-hint').textContent = editingTable.section ? '· ' + editingTable.section : '';
   const cols = editingTable.columns || [];
   $('ann-table-head').innerHTML = '<tr>' +
-    cols.map((c) => '<th>' + escHtml(c) + '</th>').join('') + '<th>评审意见</th></tr>';
+    cols.map((c) => '<th>' + escHtml(c) + '</th>').join('') + '</tr>';
   renderTableRows();
 }
 
@@ -377,14 +377,6 @@ function renderTableRows() {
       };
       td.appendChild(inp); tr.appendChild(td);
     });
-    const tdNote = document.createElement('td');
-    const note = document.createElement('input');
-    note.type = 'text';
-    note.className = 'table-note';
-    note.value = r.note || '';
-    note.placeholder = '写意见…';
-    note.oninput = () => { editingTable.rows[i].note = note.value; syncTableToAnno(); scheduleSave(); };
-    tdNote.appendChild(note); tr.appendChild(tdNote);
     const tdDel = document.createElement('td');
     const del = document.createElement('button');
     del.type = 'button'; del.className = 'table-del'; del.textContent = '×';

@@ -814,10 +814,10 @@ const REVIEW_SHELL_SCRIPT = `
   }
   function tableHtml(t){
     if(!t)return '';
-    var cols=(t.columns||[]).map(function(c){return '<th>'+esc(c)+'</th>'}).join('')+'<th>评审意见</th>';
+    var cols=(t.columns||[]).map(function(c){return '<th>'+esc(c)+'</th>'}).join('');
     var body=(t.rows||[]).map(function(r){
       var cells=(r.cells||[]).map(function(c){return '<td>'+esc(c)+'</td>'}).join('');
-      return '<tr>'+cells+'<td>'+esc(r.note||'')+'</td></tr>';
+      return '<tr>'+cells+'</tr>';
     }).join('');
     return '<div class="rv-table-wrap"><div class="rv-table-cap">表格 '+esc(t.tableId||'')+' · '+((t.rows||[]).length)+' 行 · '+esc(t.rowRange||'')+'</div>'+
       '<div class="rv-table-scroll"><table class="rv-table"><thead><tr>'+cols+'</tr></thead><tbody>'+body+'</tbody></table></div></div>';
