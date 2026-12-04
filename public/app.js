@@ -159,8 +159,17 @@ async function selectProject(id) {
 
 async function loadProtoFrame() {
   if (!currentId) return;
-  const r = await api('/api/projects/' + currentId + '/prototype');
-  if (r.status === 404) {
+  // api() 对 >=400 会抛异常，不能用 r.status===404 判断。
+  // 这里直接吞掉 404 当作"没有原型"，否则整个 selectProject 会中断，
+  // 导致空状态不显示、PRD/清单/tab 全部不刷新。
+  let r;
+  try {
+    r = await api('/api/projects/' + currentId + '/prototype');
+  } catch (e) {
+    if (!/404|尚未上传原型/.test(e.message)) throw e;
+    r = null;
+  }
+  if (!r) {
     // removeAttribute('src') 不会清掉 iframe 里已加载的文档，必须换成 about:blank
     // 否则新项目会继续显示上一个项目的原型画面
     frame.src = 'about:blank';
@@ -187,8 +196,14 @@ frame.addEventListener('load', () => {
 /* ---------- PRD ---------- */
 async function loadPrd() {
   if (!currentId) return;
-  const r = await api('/api/projects/' + currentId + '/prd');
-  if (r.status === 404) {
+  let r;
+  try {
+    r = await api('/api/projects/' + currentId + '/prd');
+  } catch (e) {
+    if (!/404/.test(e.message)) throw e;
+    r = null;
+  }
+  if (!r) {
     $('prd-editor').value = '';
     $('feishu-url').value = '';
     return;
