@@ -314,6 +314,31 @@ textarea.short { min-height: 56px; }
 .project-item.active .p-rename { color: rgba(255, 255, 255, .9); }
 .project-item.active .p-rename:hover { background: rgba(255, 255, 255, .26); color: #fff; }
 
+/* 删除入口：悬停淡入，靠铅笔左侧，hover 变红 */
+.project-item .p-del {
+  position: absolute;
+  top: 7px;
+  right: 33px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .16s ease, background-color .16s ease, color .16s ease;
+}
+.project-item:hover .p-del,
+.project-item:focus-within .p-del { opacity: .7; }
+.project-item .p-del:hover { opacity: 1; background: rgba(232, 106, 128, .14); color: #D4526A; }
+.project-item.active .p-del { color: rgba(255, 255, 255, .75); }
+.project-item.active .p-del:hover { background: rgba(255, 255, 255, .26); color: #fff; }
+.project-item.renaming .p-del { display: none; }
+
 /* 就地编辑输入框 */
 .project-item.renaming { cursor: default; }
 .project-item.renaming .p-rename { display: none; }

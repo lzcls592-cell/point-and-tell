@@ -56,6 +56,10 @@ async function loadProjects() {
       '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
       '<path d="M11.2 2.3l2.5 2.5L5 13.5l-3.3.8.8-3.3z"/><path d="M9.9 3.6l2.5 2.5"/></svg>' +
       '</button>' +
+      '<button class="p-del" type="button" title="删除项目" aria-label="删除项目">' +
+      '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M2.8 4.2h10.4M6.2 4.2V2.8h3.6v1.4M4.2 4.2l.7 9h6.2l.7-9"/><path d="M6.6 6.8v4M9.4 6.8v4"/></svg>' +
+      '</button>' +
       '<div class="p-meta"></div>';
     div.querySelector('.p-name').textContent = m.name;
     const flags = [];
@@ -68,10 +72,60 @@ async function loadProjects() {
     const btn = div.querySelector('.p-rename');
     btn.onclick = (e) => { e.stopPropagation(); startRename(div, m); };
 
+    const delBtn = div.querySelector('.p-del');
+    delBtn.onclick = (e) => { e.stopPropagation(); deleteProject(m); };
+
     div.onclick = () => { if (!div.classList.contains('renaming')) selectProject(m.id); };
     div.ondblclick = (e) => { e.preventDefault(); startRename(div, m); };
     box.appendChild(div);
   });
+}
+
+
+// 删除项目：先确认，再删服务端目录，最后清理视图并切到剩余项目
+async function deleteProject(m) {
+  if (!confirm('删除项目「' + m.name + '」？\n\n原型、PRD、批注和拆条记录都会一起删除，不可恢复。')) return;
+  if (groupCtx) closeModal();
+  try {
+    await api('/api/projects/' + m.id, { method: 'DELETE' });
+  } catch (err) {
+    alert('删除失败：' + err.message);
+    return;
+  }
+  const wasCurrent = m.id === currentId;
+  await loadProjects();
+  if (wasCurrent) clearProjectView();
+  if (!currentId) {
+    const list = await (await api('/api/projects')).json();
+    if (list.length) await selectProject(list[0].id);
+  }
+}
+
+// 清空所有 tab，回到「未选择项目」状态
+function clearProjectView() {
+  currentId = null;
+  annotations = [];
+  splitItems = []; scannedElements = []; alignMatches = [];
+  currentFilter = '';
+  document.querySelectorAll('.filter-btn').forEach((x) => {
+    x.classList.toggle('active', x.dataset.type === '');
+  });
+  setPicking(false);
+  $('project-title').textContent = '未选择项目';
+  $('btn-add-anno').disabled = true;
+  $('btn-ai-align').disabled = true;
+  $('ai-status').textContent = '请先保存 PRD，再拆条';
+  $('gen-status').textContent = '就绪';
+  $('gen-steps').innerHTML = '';
+  $('ai-queue').innerHTML = '<div class="empty-hint">拆条后点「扫描元素 + AI 对齐」，结果在这里逐条确认</div>';
+  $('prd-editor').value = '';
+  $('feishu-url').value = '';
+  $('proto-hint').textContent = '尚未上传原型';
+  frame.src = 'about:blank';
+  frame.classList.add('blank');
+  $('proto-empty').classList.add('on');
+  renderList();
+  loadProjects();
 }
 
 /* 就地重命名：Enter 保存 / Esc 取消 / 失焦保存 */
