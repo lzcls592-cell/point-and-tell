@@ -835,10 +835,21 @@ function globalCard(a) {
 // 进入点选模式，把选中的元素绑给这条全局批注
 function startBind(annoId) {
   const a = annotations.find((x) => x.id === annoId);
-  if (!a) return;
+  if (!a || !currentId) return;
+  // 没有原型时无法点选，直接提示，不要只亮一根提示条让人干等
+  if (!frame.getAttribute('src') || frame.classList.contains('blank')) {
+    const tip = $('global-tip');
+    if (tip) {
+      tip.textContent = '这个项目还没有原型，无法绑定到元素';
+      tip.classList.remove('ok');
+    }
+    return;
+  }
   pendingBindId = annoId;
   switchTab('proto');
   setPicking(true);
+  // 关键：必须通知 iframe 进入拾取模式，只改父页面状态是点不中的
+  postToFrame({ type: 'anno:pick' });
   const txt = $('pick-bar').querySelector('.pick-text');
   if (txt) txt.textContent = '点选「' + (a.title || '这条批注') + '」要挂的元素（Esc 取消）';
 }
@@ -854,6 +865,8 @@ async function bindAnnoToElement(id, selector, selectors, page) {
     const i = annotations.findIndex((x) => x.id === id);
     if (i >= 0 && d.annotation) annotations[i] = d.annotation;
     renderList();
+    // 让 iframe 重新渲染浮标，否则回到原型页看不到刚绑上的这一条
+    postFrameLoad();
     switchTab('list');
     switchListSeg('global');
     const tip = $('global-tip');

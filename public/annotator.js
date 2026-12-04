@@ -500,6 +500,7 @@
   // ---- 选择模式（仅 edit 模式） ----
   function startPick() {
     if (IS_VIEW) return;
+    if (picking) stopPick();   // 重复进入时先清掉上一轮的高亮与监听
     multiPick = false;
     picking = true;
     document.body.style.cursor = 'crosshair';
@@ -512,6 +513,7 @@
   }
   function startMultiPick() {
     if (IS_VIEW) return;
+    if (picking) stopPick();
     multiPick = true;
     picking = true;
     document.body.style.cursor = 'crosshair';
