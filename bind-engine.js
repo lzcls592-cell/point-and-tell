@@ -234,18 +234,71 @@ function pickCandidates(anno, bySel) {
 
 // 全局批注里「字面就能对上」的，提升为元素绑定
 // 但内容属于埋点/接口/算法这类明显全局含义时，不提升——字面对上也不代表该挂浮标
+// 关键词（或标题）原样长在元素文字里 —— 这是提升的唯一硬证据。
+// 泛词（2 个字且不具体）不算，必须够长、够具体。
+function substringEvidence(anno, elText) {
+  const cands = [];
+  (anno.keywords || []).forEach(function (k) {
+    const core = normText(k);
+    if (!core) return;
+    if (elText.indexOf(core) >= 0) cands.push({ word: k, len: core.length });
+  });
+  const t = normText(anno.title || '');
+  if (t && t.length >= 3 && elText.indexOf(t) >= 0) cands.push({ word: anno.title, len: t.length });
+  if (quotedHitsElement(anno, elText)) cands.push({ word: '(reason 引用)', len: 3 });
+  // 去掉太短的泛词：2 字以内只有落在很短的说明文字上才算数
+  const keep = cands.filter(function (c) {
+    return c.len >= 3 || (c.len === 2 && elText.length <= 24);
+  });
+  keep.sort(function (a, b) { return b.len - a.len; });
+  return keep[0] || null;
+}
+
+// 全局批注的提升：从「只认完全一致」放宽到「关键词原样长在元素文字里 + 分数过语义线」
 function findDirectCandidate(anno, elements, skill) {
-  const min = (skill.meta.promote && skill.meta.promote.minScore) || 0.95;
+  const cfg = skill.meta.promote || {};
+  const min = cfg.minScore == null ? 0.7 : cfg.minScore;
   if (hitsGlobalHint(anno, skill.meta.globalHints)) return null;
-  let bestEl = null;
-  let bestScore = 0;
+  const scored = [];
   (elements || []).forEach(function (el) {
     if (isContainer(el, skill.meta.container)) return;
-    const s = scoreAnno(anno, el, skill);
-    if (s > bestScore) { bestScore = s; bestEl = el; }
+    const elText = normText((el.text || '') + ' ' + (el.placeholder || ''));
+    const ev = substringEvidence(anno, elText);
+    if (!ev) return;
+    const sc = scoreAnno(anno, el, skill);
+    if (sc < min) return;
+    scored.push({ el: el, score: sc, evidence: ev });
   });
-  if (!bestEl || bestScore < min) return null;
-  return { el: bestEl, score: bestScore };
+  if (!scored.length) return null;
+  // 候选越多越要小心：同分时短文字优先（说明小字比大块容器更精确），再优先弹窗内
+  scored.sort(function (a, b) {
+    if (Math.abs(b.score - a.score) > 0.08) return b.score - a.score;
+    const la = normText(a.el.text || '').length;
+    const lb = normText(b.el.text || '').length;
+    if (la !== lb) return la - lb;
+    return (b.el.dialog ? 1 : 0) - (a.el.dialog ? 1 : 0);
+  });
+  const top = scored[0];
+  // 同一段文字在多个页面都长一样时，不猜，留全局
+  const rivals = scored.filter(function (s) {
+    return s !== top && Math.abs(s.score - top.score) <= 0.02 &&
+      (s.el.page || '') !== (top.el.page || '') &&
+      normText(s.el.text || '') === normText(top.el.text || '');
+  });
+  if (rivals.length) return null;
+  return { el: top.el, score: top.score, evidence: top.evidence, candidates: scored.length };
+}
+
+// 提升不了的时候，也要报一个真实的最高分，让评审知道「差多少」而不是一句「匹配度 0%」
+function probeBestScore(anno, elements, skill) {
+  let best = 0;
+  let where = '';
+  (elements || []).forEach(function (el) {
+    if (isContainer(el, skill.meta.container)) return;
+    const sc = scoreAnno(anno, el, skill);
+    if (sc > best) { best = sc; where = (el.tag || '') + ' ' + String(el.text || '').slice(0, 18); }
+  });
+  return { score: best, where: where };
 }
 
 function bindBySkill(annos, elements, skill) {
@@ -337,38 +390,77 @@ function bindBySkill(annos, elements, skill) {
         a.page = hit.el.page || '';
         a.selector = hit.el.selector || '';
         a.selectors = hit.el.selectors || [hit.el.selector];
-        a.bindTier = 'direct';
+        a.bindTier = hit.score >= (skill.meta.tiers || {}).direct ? 'direct' : 'context';
         a.bindScore = Math.round(hit.score * 100);
         a.promoted = true;
-        a.reason = (a.reason ? a.reason + '；' : '') + '界面有完全对应的元素，已直接绑定';
+        a.reason = (a.reason ? a.reason + '；' : '') +
+          '『' + hit.evidence.word + '』原样出现在该元素文字里，提升为元素批注';
         stats.promoted++;
+      } else {
+        // 提升不了也要说人话：给人工归位留下真实依据，不要再写「匹配度 0%」
+        const probe = probeBestScore(a, elements, skill);
+        a.downgradeScore = Math.round(probe.score * 100);
+        a.downgradeWhy = hitsGlobalHint(a, hints)
+          ? '内容属全局口径（算法/接口/埋点一类），不绑元素'
+          : (a.downgradeWhy || ('最接近的元素是「' + probe.where + '」，差距太大，已留在全局'));
       }
     }
     out.push(a);
   });
 
-  // 聚集度封顶：同一元素超过上限，保留分高的，其余退回全局
+  // 聚集度封顶：同一元素超过上限，多的并进保留项，不往下扔
+  //
+  // 早先这里是「超出 maxPer 的降级成全局」，结果是：规则明明已经绑到了元素上，
+  // 评审却在全局区看到它，还带着一句「匹配度 0%」。多出来的规则不是没找到落点，
+  // 是同一个落点上的第 4 条——合并才对，扔全局等于骗人。
+  capPerElement(out, skill);
+
+  return { annos: out, stats: stats };
+}
+
+// 同一落点超过上限时的合并（抽出来，离线重放也用同一段逻辑）
+function capPerElement(annos, skill) {
+  const maxPer = (skill.meta.concurrency && skill.meta.concurrency.maxPerElement) || 3;
+  const capParts = (skill.meta.merge && skill.meta.merge.maxParts) || 6;
   const byEl = {};
-  out.forEach(function (a) {
+  annos.forEach(function (a) {
     if (a.mergedInto || a.type === 'table' || a.level !== 'element') return;
     const key = (a.page || '') + '|' + (a.selector || '');
     (byEl[key] = byEl[key] || []).push(a);
   });
+  let merged = 0;
+  let overflowed = 0;
   Object.keys(byEl).forEach(function (key) {
     const list = byEl[key];
     if (list.length <= maxPer) return;
     list.sort(function (x, y) { return (y.bindScore || 0) - (x.bindScore || 0); });
+    const keeper = list[0];
     list.slice(maxPer).forEach(function (a) {
-      a.level = 'global'; a.page = ''; a.selector = ''; a.selectors = [];
-      a.bindTier = 'global';
-      a.downgraded = true;
-      a.needsReview = true;
-      a.reason = (a.reason ? a.reason + '；' : '') + '同一元素超过 ' + maxPer + ' 条，转全局';
-      stats.cutoff++;
+      const parts = keeper.parts || [{ title: keeper.title || '', rule: keeper.rule || '', prdRef: keeper.prdRef || '', type: keeper.type || '' }];
+      if (parts.length >= capParts) {
+        // 保留项本身已经是一大坨，再并就成一堵墙了，才放全局
+        a.level = 'global'; a.page = ''; a.selector = ''; a.selectors = [];
+        a.bindTier = 'global';
+        a.downgraded = true;
+        a.needsReview = true;
+        a.downgradeScore = a.bindScore || 0;
+        a.downgradeWhy = '同一落点已合并 ' + parts.length + ' 条，本条放全局';
+        a.reason = (a.reason ? a.reason + '；' : '') + a.downgradeWhy;
+        overflowed++;
+        return;
+      }
+      parts.push({ title: a.title || '', rule: a.rule || '', prdRef: a.prdRef || '', type: a.type || '' });
+      keeper.parts = parts;
+      keeper.mergedParts = parts.length;
+      keeper.title = (parts[0].title || '') + ' 等 ' + parts.length + ' 条';
+      keeper.rule = parts.map(function (p, i) { return (i + 1) + '. ' + (p.rule || ''); }).join('\n');
+      keeper.prdRef = keeper.prdRef || a.prdRef || '';
+      a.mergedInto = keeper.id;
+      a.mergedReason = 'capacity-merge';
+      merged++;
     });
   });
-
-  return { annos: out, stats: stats };
+  return { merged: merged, overflowed: overflowed };
 }
 
 // ---------- 阶段三：同上下文合并 ----------
@@ -447,6 +539,63 @@ function mergeSameContext(annos, skill) {
   return { annos: annos, merged: mergedCount, groups: groupCount };
 }
 
+// ---------- 阶段三点五：章节落点兜底 ----------
+//
+// 一节 PRD 常常只对应界面上**一处**地方：2.2 整节讲「导入表格」，界面上就是弹窗里那行
+// 说明小字 + 表头。模型把其中几条判成「纯解析口径」扔进全局，结果同一节的规则一半在
+// 浮标上、一半在全局抽屉里，评审读起来是两截。
+//
+// 收口条件很硬，宁可不收：
+//   1. 同一「章节 + module」在元素级**只有一个落点**（有两个就说明这块管着两处，不猜）
+//   2. 全局条 rule ≤ maxRuleLen，且不是全局口径（算法/接口/埋点这些命中 globalHints 的）
+//   3. 合并后份数不超 maxParts
+function mergeLonelyGlobals(annos, skill) {
+  const cfg = skill.meta.merge || {};
+  if (cfg.chapterFallback === false) return { annos: annos, merged: 0, groups: 0 };
+  const maxRuleLen = cfg.maxRuleLen || 120;
+  const maxParts = cfg.maxParts || 6;
+  const depth = cfg.chapterDepth || 3;
+  const hints = skill.meta.globalHints || [];
+  const norm = function (s) { return normText(s || ''); };
+  const keyOf = function (a, withModule) {
+    const ch = chapterKey(a.prdRef, depth);
+    if (!ch) return '';
+    return withModule && a.module ? ch + '|' + norm(a.module) : ch + '|*';
+  };
+
+  // 「章节+module」→ 元素级落点集合
+  const landing = {};
+  annos.forEach(function (a) {
+    if (a.mergedInto || a.type === 'table' || a.level !== 'element' || !a.selector) return;
+    const k = keyOf(a, true);
+    if (k) (landing[k] = landing[k] || []).push(a);
+  });
+
+  let merged = 0;
+  annos.forEach(function (a) {
+    if (a.mergedInto || a.level !== 'global' || a.type === 'table') return;
+    if (String(a.rule || '').length > maxRuleLen) return;
+    if (hitsGlobalHint(a, hints)) return;
+    // 先按 module 找，找不到再退回整节（模块标签缺失时）
+    let targets = landing[keyOf(a, !!a.module)];
+    if (!targets) targets = landing[keyOf(a, false)];
+    if (!targets || targets.length !== 1) return;
+    const keeper = targets[0];
+    const parts = keeper.parts || [{ title: keeper.title || '', rule: keeper.rule || '', prdRef: keeper.prdRef || '', type: keeper.type || '' }];
+    if (parts.length >= maxParts) return;
+    parts.push({ title: a.title || '', rule: a.rule || '', prdRef: a.prdRef || '', type: a.type || '' });
+    keeper.parts = parts;
+    keeper.mergedParts = parts.length;
+    keeper.title = (parts[0].title || '') + ' 等 ' + parts.length + ' 条';
+    keeper.rule = parts.map(function (p, i) { return (i + 1) + '. ' + (p.rule || ''); }).join('\n');
+    a.mergedInto = keeper.id;
+    a.mergedReason = 'chapter-landing';
+    a.reason = (a.reason ? a.reason + '；' : '') + '同模块界面上只有这一处落点，并入该批注';
+    merged++;
+  });
+  return { annos: annos, merged: merged, groups: merged ? 1 : 0 };
+}
+
 // ---------- 阶段四：最后一道闸 ----------
 //
 // 三种「看着绑上了、其实没绑对」的情况，统一在落库前收拾掉：
@@ -521,7 +670,9 @@ module.exports = {
   renderProse,
   dropAcceptance,
   bindBySkill,
+  capPerElement,
   mergeSameContext,
+  mergeLonelyGlobals,
   finalizeGuards,
   // 供测试与报表使用
   _internal: { normText, bigramSet, jaccard, coverage, kwScore, scoreAnno, tierOf, chapterKey, isContainer, hitsGlobalHint, isSectionHeading }

@@ -1429,6 +1429,10 @@ async function handleApi(req, res, pathname, query) {
       if (!parsed || !Array.isArray(parsed.results)) {
         return sendJson(res, 500, { error: '全量对齐结果解析失败', raw: String(raw).slice(0, 500) });
       }
+      // 元素池落盘：浏览器扫一次很贵，存下来才能离线重放绑定、核对规则改动
+      try {
+        writeJson(path.join(projectDir(id), 'elements.json'), elements);
+      } catch (e) { /* 存不下不影响主流程 */ }
       // 全量落库：每条 result 生成一条批注，按 ref|type|title 稳定去重
       const now = Date.now();
       const annos = [];
@@ -1480,6 +1484,10 @@ async function handleApi(req, res, pathname, query) {
         finalAnnos = mergedRes.annos;
         bindStats.mergedSameContext = mergedRes.merged;
         bindStats.mergeGroups = mergedRes.groups;
+        // ④.5 章节落点兜底：本节界面上只有一处落点，就把本节没落地的规则并过去
+        const lonelyRes = bindEngine.mergeLonelyGlobals(finalAnnos, skill);
+        finalAnnos = lonelyRes.annos;
+        bindStats.chapterFallback = lonelyRes.merged;
         // ⑤ 最后一道闸：章节总述不占位、一条规则只挂一处、无表现不硬找控件
         const guardRes = bindEngine.finalizeGuards(finalAnnos, skill);
         finalAnnos = guardRes.annos;

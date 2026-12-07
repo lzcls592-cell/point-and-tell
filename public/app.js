@@ -802,6 +802,14 @@ function renderGlobalList() {
   list.forEach((a) => box.appendChild(globalCard(a)));
 }
 
+function flagText(a) {
+  if (a.downgradeWhy) {
+    const s = a.downgradeScore ? ('匹配度 ' + a.downgradeScore + '%，') : '';
+    return s + a.downgradeWhy;
+  }
+  return (a.downgradeScore ? '匹配度 ' + a.downgradeScore + '%，' : '') + '已从元素转全局';
+}
+
 function globalCard(a) {
   const t = ANNO_TYPES[a.type] || { label: a.type || '未分类', color: '#888780' };
   const card = document.createElement('div');
@@ -809,7 +817,7 @@ function globalCard(a) {
   card.innerHTML =
     '<div class="g-head"><span class="ann-tag"></span><span class="g-title"></span><span class="g-ref"></span></div>' +
     '<div class="g-rule"></div>' +
-    (a.downgraded ? '<div class="g-flag">匹配度 ' + (a.downgradeScore || 0) + '%，已从元素转全局</div>' : '') +
+    (a.downgraded ? '<div class="g-flag">' + flagText(a) + '</div>' : '') +
     '<div class="g-actions">' +
     '<button class="g-bind primary" type="button">绑定到元素</button>' +
     '<button class="g-edit ghost" type="button">编辑</button>' +
