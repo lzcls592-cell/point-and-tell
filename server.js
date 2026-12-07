@@ -399,12 +399,13 @@ function buildAnnotatedHtml(id) {
 
   var protoWithBadges = protoHtml;
   // shim 插到 <head> 之后（原型第一个真实 head 标签）
+  var headInject = historyShim + popupShimTag();
   var headPos = protoWithBadges.indexOf('<head>');
   if (headPos !== -1) {
     var afterHead = headPos + '<head>'.length;
-    protoWithBadges = protoWithBadges.slice(0, afterHead) + historyShim + protoWithBadges.slice(afterHead);
+    protoWithBadges = protoWithBadges.slice(0, afterHead) + headInject + protoWithBadges.slice(afterHead);
   } else {
-    protoWithBadges = historyShim + protoWithBadges;
+    protoWithBadges = headInject + protoWithBadges;
   }
   // 浮标插到最后一个 </body> 前
   var bodyPos = protoWithBadges.lastIndexOf('</body>');
@@ -483,17 +484,28 @@ transition:transform .22s cubic-bezier(.34,1.4,.64,1),box-shadow .22s ease;box-s
 @media (prefers-reduced-motion:reduce){.annokit-badge{transition:none}.annokit-badge:hover,.annokit-badge.active{transform:none}}
 `;
 
+// 新窗口拦截脚本：管理端 iframe 与导出稿 srcdoc 共用同一份
+function popupShimTag() {
+  const p = path.join(PUBLIC_DIR, 'popup-shim.js');
+  const code = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
+  return '<script>' + code + '<\/script>\n';
+}
+
 // 页面 hash → 中文名映射（与 annotator.js 的 PAGES 保持一致）
 const PAGE_MAP = {
-  '#ideas': '创作中心/模版广场', '#create': '新建创作', '#history': '创作记录',
-  '#tools': '工具库', '#effects': '美摄特效配置', '#plaza': '模版广场'
+  '#ideas': '创作中心/模版广场', '#ideas/mine': '我的模版',
+  '#create': '新建创作', '#reuse': '新建创作（做同款）', '#hook': '新建创作（只用开场）',
+  '#history': '创作记录', '#tools': '工具库', '#effects': '美摄特效配置', '#plaza': '模版广场'
 };
 
 // 编号浮标脚本（在原型 iframe 内运行）：按当前页面显示对应浮标
 const BADGE_SCRIPT = `
 var badges=[];
 var PAGEMAP=DATA.pageMap||{};
-function currentPage(){var h=location.hash||'#ideas';return PAGEMAP[h]||'';}
+function currentPage(){var h=location.hash||'#ideas';
+  if(PAGEMAP[h])return PAGEMAP[h];
+  var i=h.indexOf('/');if(i>0&&PAGEMAP[h.slice(0,i)])return PAGEMAP[h.slice(0,i)];
+  return '';}
 function pageMatch(a){
   var cur=currentPage();if(!cur)return true;
   var ap=a.page||'';
@@ -1222,10 +1234,16 @@ async function handleApi(req, res, pathname, query) {
     const inject =
       '<link rel="stylesheet" href="/annotator.css">' +
       '<script src="/annotator.js"><' + '/script>';
-    const bodyPos = protoHtml.lastIndexOf('</body>');
-    const out = bodyPos !== -1
-      ? protoHtml.slice(0, bodyPos) + inject + protoHtml.slice(bodyPos)
-      : protoHtml + inject;
+    let out = protoHtml;
+    // 新窗口拦截脚本必须在原型自己的 click 监听之前注册
+    const hPos = out.indexOf('<head>');
+    out = hPos !== -1
+      ? out.slice(0, hPos + 6) + popupShimTag() + out.slice(hPos + 6)
+      : popupShimTag() + out;
+    const bodyPos = out.lastIndexOf('</body>');
+    out = bodyPos !== -1
+      ? out.slice(0, bodyPos) + inject + out.slice(bodyPos)
+      : out + inject;
     return sendText(res, 200, out, 'text/html; charset=utf-8');
   }
 

@@ -1278,7 +1278,8 @@ window.addEventListener('message', (ev) => {
     if (pendingBindId) {
       const bindId = pendingBindId;
       pendingBindId = null;
-      const pg = (pageMap && pageMap[d.hash]) || '';
+      const h = d.hash || '';
+      const pg = (pageMap && (pageMap[h] || pageMap[h.split('/')[0]])) || '';
       bindAnnoToElement(bindId, d.selector, d.selectors, pg);
       return;
     }

@@ -157,6 +157,19 @@ node scripts/test-bind-rules.js      # 规则自测：验收剔除、跨段落�
 
 实测（投流模版复刻）：282 条拆条 → 324 条批注，其中 42 条表格批注、137 条原条目标隐藏。
 
+## 新窗口创作页
+
+原型里的「自定义创作」和「做同款」原本用 `target="_blank"` 打开新标签页，新页面不带批注引擎，导出的批注稿里就没法点选/显示浮标。
+
+`public/popup-shim.js` 在**管理端 iframe** 和**导出稿 srcdoc** 两端同时注入，把这类入口拦成同页 hash 路由：
+
+- 拦 `[data-new-creation]` / `[data-reuse-creation]` / 带 `?new=1` 的 `_blank` 链接
+- 从链接的 `from` 参数记住来源页，跳到 `#create` / `#reuse/<id>`（原型会自行归一为 `#create`）
+- 右下角出现「← 返回」按钮，点它回到来源页；按钮带 `annokit` class，不会被元素扫描当成批注落点
+- 页面映射补了 `#reuse` / `#hook`，导出稿右栏能正确识别「新建创作（做同款）」
+
+外链不受影响，仍然正常新开。
+
 ## 数据存放
 
 所有项目数据在 `data/projects/<项目ID>/`：

@@ -156,6 +156,7 @@
   var PAGES = [
     { hash: '#ideas', name: '创作中心/模版广场' },
     { hash: '#create', name: '新建创作' },
+    { hash: '#reuse/demo', name: '新建创作（做同款）' },
     { hash: '#history', name: '创作记录' },
     { hash: '#tools', name: '工具库' },
     { hash: '#effects', name: '美摄特效配置' },
