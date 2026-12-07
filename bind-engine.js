@@ -3,12 +3,13 @@
 // 规则正文给模型看，前置 JSON 配置给这里读。改 bind.md 即改绑定行为，
 // 两边共用同一套层级阈值，不允许代码里另写一份魔法数字。
 //
-// 对外只暴露五个方法：
+// 对外只暴露六个方法：
 //   loadSkill(projectId)                  读规则（含项目级覆盖、mtime 热更新）
 //   renderProse(skill, vars)              生成注入给模型的规则正文
 //   dropAcceptance(annos, skill)          丢掉验收类条目
 //   bindBySkill(annos, elements, skill)   校验 / 直接绑定 / 兜底转全局 / 聚集度封顶
 //   mergeSameContext(annos, skill)        同元素同章节的规则合成一条
+//   finalizeGuards(annos, skill)          最后一道闸：章节总述不占位、一条规则只挂一处、无表现不硬找控件
 
 const fs = require('fs');
 const path = require('path');
@@ -446,6 +447,73 @@ function mergeSameContext(annos, skill) {
   return { annos: annos, merged: mergedCount, groups: groupCount };
 }
 
+// ---------- 阶段四：最后一道闸 ----------
+//
+// 三种「看着绑上了、其实没绑对」的情况，统一在落库前收拾掉：
+//   1. 章节总述（标题就是章节号，如「2.5 数据底座与查看口径」）——它讲的是一整节，
+//      挂到某个 h3 / 按钮上纯属噪音，归全局。
+//   2. 同一条规则被挂到多个元素（一节内容复制到三张卡片标签上）——留分最高的那一处，
+//      其余删掉，不在别的控件上重复出现同一段话。
+//   3. reason 自己承认界面上没表现（「无对应元素」「服务端逻辑」）却仍绑在控件上——归全局。
+
+const SECTION_HEADING_RE = /^\s*\d+(?:\.\d+)+[\s、.．]|^\s*\d+[\s、.．]/;
+const NO_VISUAL_RE = /界面无(?:可见)?表现|界面无对应|无对应元素|无该元素|无对应控件|无可用控件|纯服务端|服务端逻辑|不体现在界面/;
+
+function isSectionHeading(a) {
+  const t = String(a.title || '').trim();
+  if (!t) return false;
+  // 「4.4 视频设置」「2.4.3.1 卡片优势标签与描述规则」这种，标题本身就是章节号
+  return SECTION_HEADING_RE.test(t);
+}
+
+function finalizeGuards(annos, skill) {
+  const meta = (skill && skill.meta) || {};
+  const cfg = meta.guards || {};
+  const onSection = cfg.sectionHeadingToGlobal !== false;
+  const onNoVisual = cfg.noVisualToGlobal !== false;
+  const onDedupe = cfg.dedupeSameRule !== false;
+  const stats = { sectionHeading: 0, noVisual: 0, deduped: 0 };
+
+  annos.forEach(function (a) {
+    if (a.mergedInto || a.type === 'table') return;
+    if (a.level !== 'element' || !a.selector) return;
+    let why = '';
+    if (onSection && isSectionHeading(a)) why = '章节总述没有单一落点，归全局';
+    else if (onNoVisual && NO_VISUAL_RE.test(String(a.reason || ''))) why = '界面无可见表现，归全局';
+    if (!why) return;
+    a.level = 'global'; a.page = ''; a.selector = ''; a.selectors = [];
+    a.bindTier = 'global';
+    a.downgraded = true;
+    a.needsReview = true;
+    a.reason = (a.reason ? a.reason + '；' : '') + why;
+    if (why.indexOf('章节') === 0) stats.sectionHeading++; else stats.noVisual++;
+  });
+
+  // 同一段规则文本只留一个落点（跨页不算重复：同名规则在不同页面各有各的落点）
+  if (onDedupe) {
+    const byRule = {};
+    annos.forEach(function (a) {
+      if (a.mergedInto || a.type === 'table' || a.level !== 'element' || !a.selector) return;
+      const key = (a.page || '') + '||' + normText(a.rule || '').slice(0, 80);
+      if (!key || key.length < 4) return;
+      (byRule[key] = byRule[key] || []).push(a);
+    });
+    Object.keys(byRule).forEach(function (k) {
+      const list = byRule[k];
+      if (list.length < 2) return;
+      list.sort(function (x, y) { return (y.bindScore || 0) - (x.bindScore || 0); });
+      list.slice(1).forEach(function (a) {
+        a.mergedInto = list[0].id;
+        a.mergedReason = 'same-rule';
+        a.reason = (a.reason ? a.reason + '；' : '') + '同一段规则已挂在 ' + (list[0].selector || '') + '，此处删除';
+        stats.deduped++;
+      });
+    });
+  }
+
+  return { annos: annos, stats: stats };
+}
+
 module.exports = {
   loadSkill,
   // 供表格行匹配复用的文本工具，避免服务端再写一份
@@ -454,6 +522,7 @@ module.exports = {
   dropAcceptance,
   bindBySkill,
   mergeSameContext,
+  finalizeGuards,
   // 供测试与报表使用
-  _internal: { normText, bigramSet, jaccard, coverage, kwScore, scoreAnno, tierOf, chapterKey, isContainer, hitsGlobalHint }
+  _internal: { normText, bigramSet, jaccard, coverage, kwScore, scoreAnno, tierOf, chapterKey, isContainer, hitsGlobalHint, isSectionHeading }
 };

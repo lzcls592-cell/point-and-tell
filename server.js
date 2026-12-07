@@ -1480,6 +1480,10 @@ async function handleApi(req, res, pathname, query) {
         finalAnnos = mergedRes.annos;
         bindStats.mergedSameContext = mergedRes.merged;
         bindStats.mergeGroups = mergedRes.groups;
+        // ⑤ 最后一道闸：章节总述不占位、一条规则只挂一处、无表现不硬找控件
+        const guardRes = bindEngine.finalizeGuards(finalAnnos, skill);
+        finalAnnos = guardRes.annos;
+        bindStats.guards = guardRes.stats;
         bindStats.skillHash = skill.hash;
         bindStats.skillVersion = skill.meta.version;
       } catch (e) {
