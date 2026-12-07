@@ -50,17 +50,34 @@
   }
   function makeSelectors(el) {
     var sels = [];
-    if (el.id) sels.push('#' + cssEscape(el.id));
-    var np = nthPath(el);
-    if (np) sels.push(np);
-    if (el.className && typeof el.className === 'string') {
-      var cls = el.className.trim().split(/\s+/).filter(Boolean);
-      if (cls.length) {
-        var sel = '.' + cls.map(cssEscape).join('.');
-        sels.push(sel);
-      }
+    function uniq(sel) {
+      try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; }
     }
-    return Array.from(new Set(sels));
+    function push(sel) { if (sel && sels.indexOf(sel) < 0) sels.push(sel); }
+
+    // 稳定标识优先：原型用 data-a 表达动作，跨页面反问也能指回同一个控件
+    if (el.id) push('#' + cssEscape(el.id));
+    var act = el.getAttribute && el.getAttribute('data-a');
+    if (act) {
+      // 弹窗内的同名按钮用 #dialog 限定，页面上的用 main 限定
+      if (el.closest && el.closest('dialog')) push('#dialog [data-a="' + act.replace(/"/g, '\\"') + '"]');
+      else push('main [data-a="' + act.replace(/"/g, '\\"') + '"]');
+      push('[data-a="' + act.replace(/"/g, '\\"') + '"]');
+    }
+    var field = el.getAttribute && el.getAttribute('data-field');
+    if (field) push('[data-field="' + field.replace(/"/g, '\\"') + '"]');
+    var aria = el.getAttribute && el.getAttribute('aria-label');
+    if (aria && uniq('[aria-label="' + aria.replace(/"/g, '\\"') + '"]')) {
+      push('[aria-label="' + aria.replace(/"/g, '\\"') + '"]');
+    }
+    var ph = el.getAttribute && el.getAttribute('placeholder');
+    if (ph && uniq('[placeholder="' + ph.replace(/"/g, '\\"') + '"]')) {
+      push('[placeholder="' + ph.replace(/"/g, '\\"') + '"]');
+    }
+    // 最后才用结构路径；绝不输出裸 .btn / .tab 这类全页通用类名
+    var np = nthPath(el);
+    if (np) push(np);
+    return sels;
   }
   function locateOne(sel) {
     try { return document.querySelector(sel); } catch (e) { return null; }
@@ -79,31 +96,52 @@
   }
 
   // ---- 元素扫描：收集界面元素，供 AI 归位 ----
+  function dialogTitle() {
+    var d = document.querySelector('dialog[open]');
+    if (!d) return '';
+    var h = d.querySelector('h2, h3, [aria-labelledby]');
+    if (h && h.textContent) return h.textContent.replace(/\s+/g, ' ').trim().slice(0, 30);
+    var lab = d.getAttribute('aria-labelledby');
+    if (lab && document.getElementById(lab)) return document.getElementById(lab).textContent.trim().slice(0, 30);
+    return '弹窗';
+  }
+
+  // 区块上下文：优先取最近的标题/字段名，其次是带语义的 class
   function sectionOf(el) {
-    // 向上找最近的页面区块标识（tab/页签/卡片标题/导航），给 AI 判断"同区域"用
+    var dt = dialogTitle();
+    if (dt) return dt;
     var cur = el.parentNode, hops = 0;
-    while (cur && cur.nodeType === 1 && hops < 8) {
-      if (cur.getAttribute && (cur.getAttribute('data-tab') || cur.getAttribute('data-page') || cur.getAttribute('aria-label'))) {
-        var t = (cur.getAttribute('data-tab') || cur.getAttribute('data-page') || cur.getAttribute('aria-label'));
-        if (t && t.length < 30) return t;
+    while (cur && cur.nodeType === 1 && hops < 10) {
+      if (/^(H1|H2|H3|H4|H5|LEGEND|SUMMARY)$/.test(cur.tagName)) {
+        var ht = (cur.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+        if (ht) return ht;
+      }
+      if (cur.getAttribute && cur.getAttribute('aria-label')) {
+        var al = cur.getAttribute('aria-label').trim();
+        if (al && al.length < 24) return al;
       }
       var cls = String(cur.className || '');
-      if (/(tab|page|section|view|panel|card|header)/i.test(cls)) {
-        var txt = (cur.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 20);
-        if (txt) return txt;
+      if (/(field|section|panel|card|box|music|audio|material|script|video|idea|list)/i.test(cls)) {
+        var own = '';
+        for (var i = 0; i < cur.childNodes.length; i++) {
+          if (cur.childNodes[i].nodeType === 3) own += cur.childNodes[i].nodeValue;
+        }
+        own = own.replace(/\s+/g, ' ').trim().slice(0, 24);
+        if (own) return own;
       }
       cur = cur.parentNode; hops++;
     }
     return '';
   }
+
   function scanElements(pageName) {
-    // 放宽覆盖：可交互控件 + 卡片/标签/指标/表格/标题等有语义的展示元素
     var sel = 'button, input, select, textarea, a[href], [onclick], [role="button"], [tabindex]:not([tabindex="-1"]),' +
       'h1,h2,h3,h4,h5, th, td, [class*="card"], [class*="tag"], [class*="label"], [class*="badge"],' +
       '[class*="stat"], [class*="metric"], [class*="num"], [class*="title"], [class*="tab"]';
     var nodes = Array.prototype.slice.call(document.querySelectorAll(sel));
     var out = [];
     var seen = {};
+    var dt = dialogTitle();
     nodes.forEach(function (el) {
       if (el.className && String(el.className).indexOf('annokit') !== -1) return;
       var tag = el.tagName ? el.tagName.toLowerCase() : '';
@@ -113,21 +151,17 @@
         placeholder = el.getAttribute('placeholder') || '';
         text = el.value || '';
       } else if (tag === 'select') {
-        var opt = el.selectedIndex >= 0 ? el.options[el.selectedIndex] : (el.options && el.options[0]);
+        var opt = el.selectedIndex >= 0 ? el.options[el.options.length - 1] : (el.options && el.options[0]);
         text = opt ? opt.textContent : '';
       } else {
         text = (el.textContent || '').replace(/\s+/g, ' ').trim();
       }
       if (!text && !placeholder) return;
-      // 纯数字或太短的文本也保留（指标数字可能是规则落点），但去掉超长
       if (text.length > 80) text = text.slice(0, 80) + '…';
       var sels = makeSelectors(el);
-      var key = sels[0] || (tag + '|' + text);
+      var key = (sels[0] || '') + '|' + (el.getAttribute('data-a') || '') + '|' + text.slice(0, 24);
       if (seen[key]) return;
       seen[key] = true;
-      // 容器识别三件套：直系文本 / 子元素数 / 面积
-      // 容器（如 main > div）的 text 是整块文字，任何关键词都能"字面命中"，
-      // 不区分的话模型会把整页规则都堆到容器上，浮标叠成一列。
       var own = '';
       for (var ci = 0; ci < el.childNodes.length; ci++) {
         var cn = el.childNodes[ci];
@@ -135,6 +169,9 @@
       }
       own = own.replace(/\s+/g, ' ').trim().slice(0, 40);
       var box = el.getBoundingClientRect();
+      // 邻近上下文：父元素的短文字，帮助模型区分同名按钮在不同模块的含义
+      var near = '';
+      if (el.parentNode) near = (el.parentNode.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 90);
       out.push({
         tag: tag,
         text: text,
@@ -144,6 +181,9 @@
         placeholder: placeholder,
         type: el.getAttribute('type') || '',
         section: sectionOf(el),
+        dialog: dt,
+        action: el.getAttribute('data-a') || '',
+        near: near,
         page: pageName || '',
         selector: sels[0] || '',
         selectors: sels
@@ -152,58 +192,181 @@
     return out;
   }
 
-  // ---- 逐页面全量扫描：切 hash → 等渲染 → 扫该页元素 → 标注 page ----
+  // ---- 逐页面全量扫描：页面 + 创作模式 + 下钻页 + 弹窗 ----
   var PAGES = [
     { hash: '#ideas', name: '创作中心/模版广场' },
+    { hash: '#ideas/mine', name: '我的模版' },
+    { hash: '#ideas/burst', name: '爆款模版' },
     { hash: '#create', name: '新建创作' },
-    { hash: '#reuse/demo', name: '新建创作（做同款）' },
-    { hash: '#history', name: '创作记录' },
-    { hash: '#tools', name: '工具库' },
-    { hash: '#effects', name: '美摄特效配置' },
-    { hash: '#plaza', name: '模版广场' }
+    { hash: '#imports', name: '导入记录' },
+    { hash: '#result/sample-coast', name: '成片结果' },
+    { hash: '#edit/sample-coast', name: '编辑成片' }
   ];
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function visible(el) {
     var st = window.getComputedStyle(el);
     return st.display !== 'none' && st.visibility !== 'hidden' && el.offsetParent !== null;
   }
+  function snapshotStorage() {
+    var snap = {};
+    try {
+      [window.localStorage, window.sessionStorage].forEach(function (store, si) {
+        var keys = [];
+        for (var i = 0; i < store.length; i++) keys.push(store.key(i));
+        keys.forEach(function (k) { snap[si + '|' + k] = store.getItem(k); });
+        snap[si + '|__keys'] = keys;
+      });
+    } catch (e) {}
+    return snap;
+  }
+  function restoreStorage(snap) {
+    try {
+      [window.localStorage, window.sessionStorage].forEach(function (store, si) {
+        var prefix = si + '|';
+        var oldKeys = snap[prefix + '__keys'] || [];
+        var nowKeys = [];
+        for (var i = 0; i < store.length; i++) nowKeys.push(store.key(i));
+        nowKeys.forEach(function (k) { if (oldKeys.indexOf(k) < 0) { try { store.removeItem(k); } catch (e) {} } });
+        oldKeys.forEach(function (k) { try { store.setItem(k, snap[prefix + k]); } catch (e) {} });
+      });
+    } catch (e) {}
+  }
+
+  async function collectDialog(pageName, out, seen) {
+    var d = document.querySelector('dialog[open]');
+    if (!d) return null;
+    var title = dialogTitle() || '弹窗';
+    var label = pageName + '·弹窗:' + title;
+    scanElements(label).forEach(function (e) {
+      var key = e.page + '|' + (e.selector || (e.tag + '|' + e.text));
+      if (seen[key]) return;
+      seen[key] = true; out.push(e);
+    });
+    return label;
+  }
+  function closeDialog() {
+    var d = document.querySelector('dialog[open]');
+    if (!d) return;
+    try {
+      var btn = d.querySelector('[data-a="close"], button[data-a="tmCancel"]');
+      if (btn) btn.click(); else d.close();
+    } catch (e) { try { d.close(); } catch (e2) {} }
+  }
+
+  function triggerList(pageName) {
+    var acts = [];
+    var nodes = Array.prototype.slice.call(document.querySelectorAll('button, a[href], [role="button"]'));
+    nodes.forEach(function (b) {
+      if (!visible(b)) return;
+      var a = b.getAttribute('data-a') || '';
+      if (!a) return;
+      if (!/^(adOpen|ibList|ibView:|chooseInspiration|pickAudio:|plazaFormula|plazaScope|tmStart|idea:|materialOptions|materialNotices|materialEdit:|createMode:|result:|edit:|editorTab:|editorShot:|editorStructure:|flowDescribeOpen:|same:|referenceMode:)/.test(a)) return;
+      if (a.indexOf('createMode:') === 0 && pageName.indexOf('新建创作') < 0) return;
+      if (acts.indexOf(a) < 0) acts.push(a);
+    });
+    return acts;
+  }
+
   async function scanAllPages() {
     var out = [];
     var seen = {};
     var originalHash = location.hash || '#ideas';
+    var storageSnap = snapshotStorage();
+    var safeRoutes = [];
+
     function collect(pageName) {
       scanElements(pageName).forEach(function (e) {
-        // 优先保留带页面标注的；同名元素跨页面用 page 区分
         var key = e.page + '|' + (e.selector || (e.tag + '|' + e.text));
         if (seen[key]) return;
-        seen[key] = true;
-        out.push(e);
+        seen[key] = true; out.push(e);
       });
     }
-    for (var i = 0; i < PAGES.length; i++) {
-      var p = PAGES[i];
-      try { location.hash = p.hash; } catch (e) {}
-      await wait(450);
-      collect(p.name);
-      // 尝试打开该页的弹窗/面板，扫弹窗内元素
-      try {
-        var triggers = Array.prototype.slice.call(document.querySelectorAll('button,[role="button"]'))
-          .filter(function (b) { return visible(b) && /(配置|编辑|详情|脚本|素材|特效|导入|查看口径|生成)/.test(b.textContent || ''); })
-          .slice(0, 4);
-        for (var t = 0; t < triggers.length; t++) {
-          var label = (triggers[t].textContent || '').trim().slice(0, 12);
-          try { triggers[t].click(); } catch (e) {}
+
+    try {
+      for (var i = 0; i < PAGES.length; i++) {
+        var p = PAGES[i];
+        try { location.hash = p.hash; } catch (e) {}
+        await wait(520);
+        collect(p.name);
+
+        // 音乐/配音弹窗强制扫描：创作页最关键的听觉设置，不能靠通用触发碰运气
+        if (p.name === '新建创作') {
+          var audioActs = ['pickAudio:music', 'pickAudio:voice'];
+          for (var ai = 0; ai < audioActs.length; ai++) {
+            try { location.hash = p.hash; } catch (e) {}
+            await wait(420);
+            var ab = document.querySelector('[data-a="' + audioActs[ai] + '"]');
+            if (!ab || !visible(ab)) continue;
+            try { ab.click(); } catch (e) {}
+            await wait(420);
+            await collectDialog(p.name, out, seen);
+            closeDialog();
+            await wait(120);
+          }
+          try { location.hash = p.hash; } catch (e) {}
           await wait(300);
-          collect(p.name + '·弹窗:' + label);
-          // 关弹窗：按 Escape 或点关闭按钮
-          try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
-          await wait(150);
         }
-      } catch (e) {}
+
+        // 创作模式：AI 生成 / 素材混剪，各自扫描一次（控件结构不同）
+        if (p.name === '新建创作') {
+          var modes = ['AI 生成', '素材混剪'];
+          for (var m = 0; m < modes.length; m++) {
+            var mb = document.querySelector('[data-a="createMode:' + modes[m] + '"]');
+            if (!mb || !visible(mb)) continue;
+            try { mb.click(); } catch (e) {}
+            await wait(420);
+            collect(p.name + '·' + modes[m]);
+          }
+        }
+
+        var acts = triggerList(p.name);
+        var keys = acts.slice(0, 26);
+        for (var t = 0; t < keys.length; t++) {
+          var act = keys[t];
+          // 关键弹窗独立重进页面：前一个弹窗的重渲染会让后续按钮失效
+          if (/^(pickAudio:|chooseInspiration|adOpen|ibList|plazaFormula|tmStart|idea:|materialOptions|materialNotices|materialEdit:|same:|referenceMode:)/.test(act)) {
+            try { location.hash = p.hash; } catch (e) {}
+            await wait(420);
+          }
+          var beforeHash = location.hash;
+          var live = document.querySelector('[data-a="' + act.replace(/"/g, '\\"') + '"]');
+          if (!live || !visible(live)) continue;
+          try { live.click(); } catch (e) {}
+          await wait(340);
+          var dialogSeen = await collectDialog(p.name, out, seen);
+          if (dialogSeen) {
+            // 弹窗内的二级入口（tab / 预览 / 详情）再点一次
+            var sub = Array.prototype.slice.call(document.querySelectorAll('dialog[open] [data-a]'));
+            var subKeys = [];
+            sub.forEach(function (b) {
+              var a = b.getAttribute('data-a') || '';
+              if (/^(ideaPickerType:|idea:|ibView:|adMode:|tmStart|materialNotice:|editorTab:)/.test(a) && subKeys.indexOf(a) < 0) subKeys.push(a);
+            });
+            for (var s = 0; s < Math.min(4, subKeys.length); s++) {
+              var sb = document.querySelector('dialog[open] [data-a="' + subKeys[s] + '"]');
+              if (!sb) continue;
+              try { sb.click(); } catch (e) {}
+              await wait(260);
+              await collectDialog(p.name, out, seen);
+            }
+          }
+          // 点击触发了路由跳转 → 把下钻页也扫进来
+          if (location.hash !== beforeHash) {
+            var nextName = p.name + '·下钻:' + (location.hash || '').replace(/^#/, '').slice(0, 18);
+            collect(nextName);
+            try { location.hash = beforeHash; } catch (e) {}
+            await wait(300);
+          }
+          closeDialog();
+          await wait(120);
+        }
+      }
+    } finally {
+      try { location.hash = originalHash; } catch (e) {}
+      closeDialog();
+      restoreStorage(storageSnap);
+      await wait(180);
     }
-    // 恢复原页面
-    try { location.hash = originalHash; } catch (e) {}
-    await wait(200);
     return out;
   }
 
@@ -595,7 +758,7 @@
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     if (d.type === 'anno:scan') {
-      window.parent.postMessage({ type: 'anno:scanned', elements: scanElements() }, '*');
+      window.parent.postMessage({ type: 'anno:scanned', elements: scanElements('') }, '*');
     }
     if (d.type === 'anno:scan-all') {
       scanAllPages().then(function (elements) {

@@ -32,9 +32,9 @@ note: 绑定规则全部来自 prompts/bind.md，由服务端注入 {{BIND_RULES
 用户消息是一个 JSON，含两个数组：
 
 - `items`：`index` / `type` / `title` / `rule` / `keywords` / `ref`
-- `elements`：`index` / `tag` / `text` / `own` / `kids` / `area` / `placeholder` / `section` / `page`
+- `elements`：`index` / `tag` / `text` / `own` / `kids` / `area` / `placeholder` / `section` / `page` / `dialog` / `action` / `near`
 
-`text` 是元素整块文字（已截断 80 字），`own` 只含元素自身的直系文字，`kids` 是直接子元素个数，`area` 是面积。`section` 是元素所在区域，`page` 是页面名。
+`text` 是元素整块文字（已截断 80 字），`own` 只含元素自身的直系文字，`kids` 是直接子元素个数，`area` 是面积。`section` 是元素所在区块标题，`page` 是页面名，`dialog` 是弹窗标题（非空表示元素在弹窗里），`action` 是原型的 `data-a` 动作名，`near` 是父元素文字。**同名按钮靠 `dialog/section/action` 区分，不许只看 `text`。**
 
 判断容器时以 `own` / `kids` / `area` 三者一起看，不要只看 `text`。
 

@@ -1369,7 +1369,8 @@ async function handleApi(req, res, pathname, query) {
     const elementsInput = elements.map((el, i) => ({
       index: i, tag: el.tag, text: el.text, own: el.own || '',
       kids: el.kids == null ? 0 : el.kids, area: el.area == null ? 0 : el.area,
-      placeholder: el.placeholder
+      placeholder: el.placeholder, section: el.section || '', page: el.page || '',
+      dialog: el.dialog || '', action: el.action || '', near: el.near || ''
     }));
     try {
       const raw = await callDeepSeek(modelKey, [
@@ -1410,7 +1411,8 @@ async function handleApi(req, res, pathname, query) {
     const elementsInput = elements.map((el, i) => ({
       index: i, tag: el.tag, text: el.text, own: el.own || '',
       kids: el.kids == null ? 0 : el.kids, area: el.area == null ? 0 : el.area,
-      placeholder: el.placeholder, section: el.section || '', page: el.page || ''
+      placeholder: el.placeholder, section: el.section || '', page: el.page || '',
+      dialog: el.dialog || '', action: el.action || '', near: el.near || ''
     }));
     try {
       const raw = await callDeepSeek(modelKey, [

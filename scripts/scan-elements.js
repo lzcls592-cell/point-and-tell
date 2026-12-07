@@ -13,7 +13,7 @@ const fs = require('fs');
 const WebSocket = require('/Users/syls/.workbuddy/binaries/node/workspace/node_modules/ws');
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const PORT = 9334;
+const PORT = 9368;
 const PROFILE = '/tmp/annokit-cdp';
 const BASE = 'http://127.0.0.1:8787/';
 
@@ -37,7 +37,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const chrome = spawn(CHROME, [
     '--headless=new', '--remote-debugging-port=' + PORT, '--user-data-dir=' + PROFILE,
     '--hide-scrollbars', '--force-device-scale-factor=1', '--disable-gpu',
-    '--no-first-run', '--no-default-browser-check', 'about:blank'
+    '--no-sandbox', '--no-first-run', '--no-default-browser-check', 'about:blank'
   ], { stdio: 'ignore' });
 
   let ws;
@@ -102,7 +102,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await ev("postToFrame({type:'anno:scan-all'})");
 
     let n = -1;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 300; i++) {
       await sleep(1000);
       n = await ev("window.__els ? window.__els.length : -1");
       if (n > 0) break;
