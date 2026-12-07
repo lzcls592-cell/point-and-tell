@@ -310,6 +310,34 @@
     return acts;
   }
 
+  // 阶段页探索：创作流程里的「分镜素材确认」「视频生成设置」这类视图不是靠 hash 切换，
+  // 而是同页内按步骤推进出来的。不点进去，元素池里一条都没有，PRD 里那几节就只能进全局。
+  // 只点推进类按钮（确认/下一步/补齐…），不点「生成视频」「导出」这种真正跑任务的。
+  async function exploreStages(baseName, out, seen) {
+    var ADVANCE = /^(确认|下一步|继续|完成|补齐|开始|选用|保存并|进入)/;
+    var SKIP = /生成视频|导出|下载|删除|提交订单/;
+    for (var step = 0; step < 6; step++) {
+      var btns = Array.prototype.slice.call(document.querySelectorAll('button, [role="button"]')).filter(function (b) {
+        if (!visible(b) || b.closest('dialog[open]')) return false;
+        if (String(b.className || '').indexOf('annokit') >= 0) return false;
+        var txt = (b.textContent || '').replace(/\s+/g, '').trim();
+        if (txt.length < 2 || txt.length > 12) return false;
+        if (SKIP.test(txt)) return false;
+        return ADVANCE.test(txt);
+      });
+      if (!btns.length) break;
+      var target = btns[0];
+      var label = (target.textContent || '').replace(/\s+/g, '').trim().slice(0, 8);
+      try { target.click(); } catch (e) {}
+      await wait(440);
+      collect(baseName + '·阶段:' + label);
+      if (document.querySelector('dialog[open]')) {
+        await collectDialog(baseName + '·阶段:' + label, out, seen);
+        closeDialog();
+      }
+    }
+  }
+
   async function scanAllPages() {
     var out = [];
     var seen = {};
@@ -359,7 +387,15 @@
             try { mb.click(); } catch (e) {}
             await wait(420);
             collect(p.name + '·' + modes[m]);
+            // 往里再走几步：选材确认 / 分镜素材确认 / 生成设置，这些阶段页才是 PRD 后半段的主战场
+            await exploreStages(p.name + '·' + modes[m], out, seen);
+            try { location.hash = p.hash; } catch (e) {}
+            await wait(360);
+            var remb = document.querySelector('[data-a="createMode:' + modes[m] + '"]');
+            if (remb) { try { remb.click(); } catch (e) {} await wait(300); }
           }
+          try { location.hash = p.hash; } catch (e) {}
+          await wait(300);
         }
 
         var acts = triggerList(p.name);

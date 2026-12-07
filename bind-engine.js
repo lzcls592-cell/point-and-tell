@@ -371,6 +371,8 @@ function bindBySkill(annos, elements, skill) {
 
   annos.forEach(function (a) {
     if (a.mergedInto) { out.push(a); return; }
+    // 区块级落点（zone）：模型按原型地图选中的区块，位置由地图定，不参与逐元素复核
+    if (a.level === 'zone' && a.selector) { out.push(a); return; }
     if (a.type === 'table') {
       // 表格批注也可能是「整节表格没找到区块」才进全局的。章节名本身就是最好的锚：
       // 「2.7 4T结构模型与公式拆解」对上界面上那个区块标题「4T结构模型」，就该绑区块。

@@ -771,7 +771,7 @@ function groupBlock(g, items) {
 
 /* ---------- 清单分段 + 全局批注管理 ---------- */
 function updateSegCounts() {
-  const el = annotations.filter((a) => !a.mergedInto && a.level === 'element').length;
+  const el = annotations.filter((a) => !a.mergedInto && (a.level === 'element' || a.level === 'zone')).length;
   const gl = annotations.filter((a) => !a.mergedInto && a.level === 'global').length;
   if ($('seg-elem-n')) $('seg-elem-n').textContent = el;
   if ($('seg-global-n')) $('seg-global-n').textContent = gl;
@@ -900,11 +900,11 @@ function renderList() {
     box.innerHTML = '<div class="empty-hint">暂无批注</div>';
     return;
   }
-  const placed = annotations.filter((a) => !a.mergedInto && a.level === 'element' && a.selector);
+  const placed = annotations.filter((a) => !a.mergedInto && (a.level === 'element' || a.level === 'zone') && a.selector);
   const loose = annotations.filter((a) => !a.mergedInto && a.level === 'element' && !a.selector);
   const groups = buildGroups(placed);
   const hit = (a) => !currentFilter || a.type === currentFilter;
-  const visible = annotations.filter((a) => !a.mergedInto && a.level === 'element');
+  const visible = annotations.filter((a) => !a.mergedInto && (a.level === 'element' || a.level === 'zone'));
   if (stat) stat.textContent = groups.length + ' 个控件 · ' + visible.length + ' 条规则';
   updateSegCounts();
   box.innerHTML = '';

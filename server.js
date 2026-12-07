@@ -7,6 +7,7 @@ const { execFile } = require('child_process');
 // 绑定规则的唯一执行器：阈值、层级、兜底、合并全部来自 prompts/bind.md
 const bindEngine = require('./bind-engine');
 const { extractHintElements } = require('./proto-hints');
+const protoMaper = require('./proto-map');
 
 const ROOT = __dirname;
 const DATA_DIR = path.join(ROOT, 'data');
@@ -1433,9 +1434,17 @@ async function handleApi(req, res, pathname, query) {
       dialog: el.dialog || '', action: el.action || '', near: el.near || ''
     }));
     try {
+      // 原型区块地图：让模型先认识「这摊界面怎么分块」，再去做匹配。
+      // 区块要靠操作几步才渲染出来（分镜素材确认），元素列表里可能一条都没有，只有这份图能看见。
+      let protoMap = { zones: [] };
+      try {
+        const protoPath = path.join(projectDir(id), 'prototype.html');
+        if (fs.existsSync(protoPath)) protoMap = protoMaper.buildMap(fs.readFileSync(protoPath, 'utf8'));
+      } catch (e) { /* 没有地图也能跑 */ }
       const raw = await callDeepSeek(modelKey, [
         { role: 'system', content: loadPrompt('align-all', id, {
-          BIND_RULES: bindEngine.renderProse(bindEngine.loadSkill(id), { PAGES: pagesFromElements(elements) })
+          BIND_RULES: bindEngine.renderProse(bindEngine.loadSkill(id), { PAGES: pagesFromElements(elements) }),
+          PROTO_MAP: protoMaper.renderMapForPrompt(protoMap, 80, pagesFromElements(elements).split(' / ')) || '（未解析到区块结构，按元素列表判断）'
         }) },
         { role: 'user', content: JSON.stringify({ items: itemsInput, elements: elementsInput }) }
       ], { json: true, max_tokens: 24576 });
@@ -1453,14 +1462,20 @@ async function handleApi(req, res, pathname, query) {
       parsed.results.forEach((r) => {
         const it = items[r.itemIndex];
         if (!it) return;
-        const isGlobal = r.level !== 'element';
-        const el = !isGlobal && (r.elementIndex != null) ? elements[r.elementIndex] : null;
+        // 区块级落点：模型按原型地图点了某个区块（level=zone + zoneKey）
+        let zone = null;
+        if (r.level === 'zone' && r.zoneKey) {
+          const key = String(r.zoneKey).replace(/^\./, '');
+          zone = (protoMap.zones || []).find((z) => z.selector === '.' + key || z.key === r.zoneKey) || null;
+        }
+        const isGlobal = r.level !== 'element' && !zone;
+        const el = !isGlobal && r.level === 'element' && r.elementIndex != null ? elements[r.elementIndex] : null;
         const anno = {
           id: 'g' + crypto.createHash('md5').update(String(it.ref || '') + '|' + (it.type || '') + '|' + String(it.title || '')).digest('hex').slice(0, 10),
-          level: isGlobal ? 'global' : 'element',
+          level: isGlobal ? 'global' : (zone ? 'zone' : 'element'),
           page: isGlobal ? '' : (r.page || (el && el.page) || ''),
-          selector: el ? (el.selector || '') : '',
-          selectors: el ? (el.selectors || [el.selector]) : [],
+          selector: zone ? zone.selector : (el ? (el.selector || '') : ''),
+          selectors: zone ? [zone.selector] : (el ? (el.selectors || [el.selector]) : []),
           type: it.type || 'field',
           title: it.title || '',
           rule: it.rule || it.content || '',
