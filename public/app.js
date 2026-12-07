@@ -369,16 +369,20 @@ function renderTableRows() {
     const tr = document.createElement('tr');
     (r.cells || []).forEach((cell, ci) => {
       const td = document.createElement('td');
-      const inp = document.createElement('input');
-      inp.type = 'text';
+      // 多行输入：表格里的规则经常是一整句话，单行 input 会把后半截吃掉
+      const inp = document.createElement('textarea');
+      inp.rows = 1;
       inp.value = cell || '';
       inp.dataset.row = i; inp.dataset.col = ci;
       inp.title = cell || '';
+      const grow = () => { inp.style.height = 'auto'; inp.style.height = (inp.scrollHeight + 2) + 'px'; };
       inp.oninput = () => {
         editingTable.rows[i].cells[ci] = inp.value;
+        grow();
         syncTableToAnno(); scheduleSave();
       };
       td.appendChild(inp); tr.appendChild(td);
+      requestAnimationFrame(grow);
     });
     const tdDel = document.createElement('td');
     const del = document.createElement('button');

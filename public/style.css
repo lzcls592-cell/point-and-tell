@@ -1122,10 +1122,14 @@ button.primary.big {
 #ann-table th { position: sticky; top: 0; background: var(--purple); color: #fff; text-align: left;
   padding: 7px 8px; font-weight: 700; white-space: nowrap; }
 #ann-table td { border-bottom: 1px solid var(--border); padding: 3px 5px; vertical-align: middle; }
-#ann-table input { width: 100%; min-width: 70px; max-width: 220px; box-sizing: border-box;
-  border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 5px; border-radius: 5px; }
-#ann-table input:focus { outline: 2px solid var(--purple); background: var(--panel); }
-#ann-table input.table-note { color: var(--purple); }
+#ann-table input, #ann-table textarea { width: 100%; min-width: 70px; max-width: 220px; box-sizing: border-box;
+  border: 0; background: transparent; color: inherit; font: inherit; padding: 4px 5px; border-radius: 5px;
+  /* 多行：按内容自动撑高，不截断 */
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+  resize: vertical; overflow: hidden; display: block; line-height: 1.5; }
+#ann-table input:focus, #ann-table textarea:focus { outline: 2px solid var(--purple); background: var(--panel); }
+#ann-table input.table-note, #ann-table textarea.table-note { color: var(--purple); }
+#ann-table td { min-width: 110px; }
 .table-del { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 6px; }
 .table-del:hover { color: #E86A80; }
 .type-opt.locked { cursor: default; opacity: .85; }
@@ -1134,7 +1138,7 @@ button.primary.big {
 .table-card .tc-cols, .table-card .tc-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 4px; padding: 5px 9px; }
 .table-card .tc-cols { font-weight: 700; color: var(--muted); background: var(--panel); }
 .table-card .tc-row { border-top: 1px solid var(--border); }
-.table-card .tc-row span, .table-card .tc-cols span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table-card .tc-row span, .table-card .tc-cols span { overflow-wrap: anywhere; word-break: break-word; line-height: 1.5; }
 .table-card .tc-more { padding: 5px 9px; color: var(--muted); font-style: italic; }
 
 /* ---------- 批注清单分段 + 全局批注管理 ---------- */

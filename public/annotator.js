@@ -173,7 +173,10 @@
   function scanElements(pageName) {
     var sel = 'button, input, select, textarea, a[href], [onclick], [role="button"], [tabindex]:not([tabindex="-1"]),' +
       'h1,h2,h3,h4,h5, th, td, [class*="card"], [class*="tag"], [class*="label"], [class*="badge"],' +
-      '[class*="stat"], [class*="metric"], [class*="num"], [class*="title"], [class*="tab"]';
+      '[class*="stat"], [class*="metric"], [class*="num"], [class*="title"], [class*="tab"],' +
+      // 说明小字：「单批最多 300 条」「支持 XLSX、XLS、CSV」这类约束，界面出口就在这些
+      // 纯文本元素上，早先只扫交互元素，导致整节规则全被判成「界面无表现」扔进全局
+      'p, small, label, li, [class*="hint"], [class*="desc"], [class*="tip"], [class*="note"]';
     var nodes = Array.prototype.slice.call(document.querySelectorAll(sel));
     var out = [];
     var seen = {};
@@ -181,6 +184,10 @@
     nodes.forEach(function (el) {
       if (el.className && String(el.className).indexOf('annokit') !== -1) return;
       var tag = el.tagName ? el.tagName.toLowerCase() : '';
+      // 纯文本元素只收「一行字」的：说明小字、提示语。带一堆子元素的段落是布局壳子，跳过
+      if (tag === 'p' || tag === 'small' || tag === 'label' || tag === 'li') {
+        if (el.children && el.children.length > 1) return;
+      }
       var text = '';
       var placeholder = '';
       if (tag === 'input' || tag === 'textarea') {

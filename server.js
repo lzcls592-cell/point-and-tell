@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 // 绑定规则的唯一执行器：阈值、层级、兜底、合并全部来自 prompts/bind.md
 const bindEngine = require('./bind-engine');
+const { extractHintElements } = require('./proto-hints');
 
 const ROOT = __dirname;
 const DATA_DIR = path.join(ROOT, 'data');
@@ -1408,6 +1409,19 @@ async function handleApi(req, res, pathname, query) {
       seenEl[key] = true;
       elements.push(el);
     });
+    // 说明小字补充：浏览器扫描只收交互元素，带 id 的纯文本约束（「单批最多300条」这类）
+    // 一条都进不了池子，模型自然判成「界面无表现」。从原型 HTML 里把字面量补进来。
+    try {
+      const protoPath = path.join(projectDir(id), 'prototype.html');
+      if (fs.existsSync(protoPath)) {
+        extractHintElements(fs.readFileSync(protoPath, 'utf8')).forEach((el) => {
+          const key = (el.selector || '') + '|' + String(el.text || '').slice(0, 40);
+          if (seenEl[key]) return;
+          seenEl[key] = true;
+          elements.push(el);
+        });
+      }
+    } catch (e) { /* 补不到不影响主流程 */ }
     const itemsInput = items.map((it, i) => ({
       index: i, type: it.type, title: it.title, rule: it.rule || it.content || '',
       keywords: it.keywords || []

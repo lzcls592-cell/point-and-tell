@@ -235,23 +235,33 @@ function pickCandidates(anno, bySel) {
 // 全局批注里「字面就能对上」的，提升为元素绑定
 // 但内容属于埋点/接口/算法这类明显全局含义时，不提升——字面对上也不代表该挂浮标
 // 关键词（或标题）原样长在元素文字里 —— 这是提升的唯一硬证据。
-// 泛词（2 个字且不具体）不算，必须够长、够具体。
+// 泛词不算：格式名（MP4/CSV/XLSX）、通用词（成片/表头/上传/校验）在界面上到处都是，
+// 命中它们等于没命中，早先靠这些把「成片MP4校验项」绑到了上传说明小字上。
+const GENERIC_WORDS = ['mp4', 'mov', 'csv', 'xlsx', 'xls', 'zip', 'tar', 'rar', 'pdf', 'excel',
+  '成片', '表头', '上传', '校验', '视频', '数据', '素材', '支持', '格式', '文件', '内容',
+  // 界面枚举：指标名和筛选项在页面上到处都是，除非规则本身就在讲排序/筛选，否则不算证据
+  '播放表现', '点击率表现', '转化表现', '消耗表现', '不限', '全部'];
+// 规则在讲排序 / 筛选时，上面这些枚举词才算数（「按播放表现排序」确实该绑那个控件）
+const ENUM_CONTEXT_RE = /排序|筛选|升序|降序|按.+序|默认选中/;
+const CJK_RE = /[\u4e00-\u9fa5]/;
+
 function substringEvidence(anno, elText) {
   const cands = [];
-  (anno.keywords || []).forEach(function (k) {
-    const core = normText(k);
+  const allowEnum = ENUM_CONTEXT_RE.test(String(anno.rule || '') + String(anno.title || ''));
+  const push = function (word) {
+    const core = normText(word);
     if (!core) return;
-    if (elText.indexOf(core) >= 0) cands.push({ word: k, len: core.length });
-  });
-  const t = normText(anno.title || '');
-  if (t && t.length >= 3 && elText.indexOf(t) >= 0) cands.push({ word: anno.title, len: t.length });
-  if (quotedHitsElement(anno, elText)) cands.push({ word: '(reason 引用)', len: 3 });
-  // 去掉太短的泛词：2 字以内只有落在很短的说明文字上才算数
-  const keep = cands.filter(function (c) {
-    return c.len >= 3 || (c.len === 2 && elText.length <= 24);
-  });
-  keep.sort(function (a, b) { return b.len - a.len; });
-  return keep[0] || null;
+    if (elText.indexOf(core) < 0) return;
+    const generic = GENERIC_WORDS.indexOf(core.toLowerCase()) >= 0;
+    if (generic && !allowEnum) return;
+    // 三个字以下必须含中文、且命中很短的一行字，否则太容易撞上
+    if (core.length < 4 && !(core.length === 3 && CJK_RE.test(core) && elText.length <= 16)) return;
+    cands.push({ word: word, len: core.length });
+  };
+  (anno.keywords || []).forEach(push);
+  if (anno.title) push(anno.title);
+  cands.sort(function (a, b) { return b.len - a.len; });
+  return cands[0] || null;
 }
 
 // 全局批注的提升：从「只认完全一致」放宽到「关键词原样长在元素文字里 + 分数过语义线」
@@ -270,9 +280,14 @@ function findDirectCandidate(anno, elements, skill) {
     scored.push({ el: el, score: sc, evidence: ev });
   });
   if (!scored.length) return null;
-  // 候选越多越要小心：同分时短文字优先（说明小字比大块容器更精确），再优先弹窗内
+  // 候选越多越要小心：同分时短文字优先（说明小字比大块容器更精确），
+  // 再看谁是「带动作名的控件」——data-a 是原型的动作标识，筛选项/按钮才有，
+  // 卡片里的同名 span 没有。这条比文案可靠，也是「卡点快闪」该落筛选 Tab 的依据。
   scored.sort(function (a, b) {
-    if (Math.abs(b.score - a.score) > 0.08) return b.score - a.score;
+    if (Math.abs(b.score - a.score) > 0.05) return b.score - a.score;   // 分差明显时，分高者优先
+    const actA = a.el.action ? 1 : 0;
+    const actB = b.el.action ? 1 : 0;
+    if (actA !== actB) return actB - actA;                              // 同分才看动作名
     const la = normText(a.el.text || '').length;
     const lb = normText(b.el.text || '').length;
     if (la !== lb) return la - lb;
@@ -281,11 +296,16 @@ function findDirectCandidate(anno, elements, skill) {
   const top = scored[0];
   // 同一段文字在多个页面都长一样时，不猜，留全局
   const rivals = scored.filter(function (s) {
-    return s !== top && Math.abs(s.score - top.score) <= 0.02 &&
-      (s.el.page || '') !== (top.el.page || '') &&
-      normText(s.el.text || '') === normText(top.el.text || '');
+    if (s === top) return false;
+    if (top.el.action && !s.el.action) return false;   // 有动作名的优先，不算打架
+    if (Math.abs(s.score - top.score) > 0.02) return false;
+    if ((s.el.page || '') === (top.el.page || '')) return false;
+    return normText(s.el.text || '') === normText(top.el.text || '');
   });
   if (rivals.length) return null;
+  // 分数咬得很紧、又落在不同页面 —— 说明证据不足以分辨，同样不猜
+  const second = scored[1];
+  if (second && (top.score - second.score) < 0.06 && (second.el.page || '') !== (top.el.page || '')) return null;
   return { el: top.el, score: top.score, evidence: top.evidence, candidates: scored.length };
 }
 
@@ -301,6 +321,28 @@ function probeBestScore(anno, elements, skill) {
   return { score: best, where: where };
 }
 
+// 兜底重扫：要进全局之前，把整个元素池再扫一遍。
+//
+// 模型给的落点可能指错（打低分），但正确候选往往就在池里——早先这类条目直接
+// 被判全局，评审看到「明明就在这个弹窗里」。所以降级之前必须再做一次全池匹配。
+function rescueToElement(anno, elements, skill) {
+  if (!elements || !elements.length) return null;
+  const hit = findDirectCandidate(anno, elements, skill);
+  if (!hit) return null;
+  const out = {
+    level: 'element',
+    page: hit.el.page || '',
+    selector: hit.el.selector || '',
+    selectors: hit.el.selectors || [hit.el.selector],
+    bindTier: hit.score >= ((skill.meta.tiers || {}).direct || 0.95) ? 'direct' : 'context',
+    bindScore: Math.round(hit.score * 100),
+    rescued: true
+  };
+  anno.reason = (anno.reason ? anno.reason + '；' : '') +
+    '『' + hit.evidence.word + '』原样出现在界面元素上，全池重扫后绑定';
+  return out;
+}
+
 function bindBySkill(annos, elements, skill) {
   const tiers = skill.meta.tiers || { direct: 0.95, context: 0.7, semantic: 0.45 };
   const hints = skill.meta.globalHints || [];
@@ -309,32 +351,71 @@ function bindBySkill(annos, elements, skill) {
   const stats = { verified: 0, downgraded: 0, promoted: 0, weak: 0, cutoff: 0 };
   const out = [];
 
+  // 降级统一走这里：先全池重扫一次，扫不到才认命进全局
+  const demote = function (a, why) {
+    const r = rescueToElement(a, elements, skill);
+    if (r) {
+      a.level = r.level; a.page = r.page; a.selector = r.selector; a.selectors = r.selectors;
+      a.bindTier = r.bindTier; a.bindScore = r.bindScore; a.rescued = true;
+      a.downgraded = false; a.needsReview = false;
+      stats.rescued = (stats.rescued || 0) + 1;
+      return;
+    }
+    a.level = 'global'; a.page = ''; a.selector = ''; a.selectors = [];
+    a.bindTier = 'global';
+    a.downgraded = true;
+    a.needsReview = true;
+    a.reason = (a.reason ? a.reason + '；' : '') + why;
+    stats.downgraded++;
+  };
+
   annos.forEach(function (a) {
     if (a.mergedInto) { out.push(a); return; }
-    if (a.type === 'table') { out.push(a); return; }
+    if (a.type === 'table') {
+      // 表格批注也可能是「整节表格没找到区块」才进全局的。章节名本身就是最好的锚：
+      // 「2.7 4T结构模型与公式拆解」对上界面上那个区块标题「4T结构模型」，就该绑区块。
+      if (a.level === 'global') {
+        const sec = normText(String(a.title || '')
+          .replace(/（全局）\s*$/, '')
+          .replace(/^\d+(?:\.\d+)*\s*/, ''));
+        let best = null;
+        (elements || []).forEach(function (el) {
+          const t = normText(el.text || '');
+          if (!t || t.length < 4 || t.length > 16) return;
+          if (sec.indexOf(t) < 0) return;
+          if (t.length / sec.length < 0.34) return;      // 「模版广场」不能代表「模版广场选用」
+          if (el.tag === 'h1') return;                    // 页面大标题不是区块
+          const rank = t.length * 2 + (el.dialog ? -2 : 0) + (el.page ? 1 : 0);
+          if (!best || rank > best.rank) best = { el: el, rank: rank, word: t };
+        });
+        if (best) {
+          a.level = 'element';
+          a.page = best.el.page || '';
+          a.selector = best.el.selector || '';
+          a.selectors = best.el.selectors || [best.el.selector];
+          a.bindTier = 'context';
+          a.bindScore = 90;
+          a.rescued = true;
+          a.reason = (a.reason ? a.reason + '；' : '') + '章节名对上界面区块『' + best.word + '』，绑定该区块';
+          stats.tableRescued = (stats.tableRescued || 0) + 1;
+        }
+      }
+      out.push(a);
+      return;
+    }
 
     // 已经是元素级：用同一套阈值复核
     if (a.level === 'element' && a.selector) {
       const cands = pickCandidates(a, bySel);
       if (!cands) {
-        // selector 在扫描结果里找不到（换页/改版），退回全局，别留悬空浮标
-        a.level = 'global'; a.page = ''; a.selector = ''; a.selectors = [];
-        a.bindTier = 'global';
-        a.needsReview = true;
-        a.reason = (a.reason ? a.reason + '；' : '') + '落点元素已不存在，转全局待人工归位';
-        stats.downgraded++;
+        demote(a, '落点元素已不存在，转全局待人工归位');
         out.push(a);
         return;
       }
-      // 落点是布局容器（排版的壳子）→ 直接退回全局，绑上去等于没绑
+      // 落点是布局容器（排版的壳子）→ 换一处，找不到才退全局
       const container = cands.find(function (el) { return isContainer(el, skill.meta.container); });
       if (container) {
-        a.level = 'global'; a.page = ''; a.selector = ''; a.selectors = [];
-        a.bindTier = 'global';
-        a.downgraded = true;
-        a.needsReview = true;
-        a.reason = (a.reason ? a.reason + '；' : '') + '落点是布局容器，转全局';
-        stats.downgraded++;
+        demote(a, '落点是布局容器，转全局');
         stats.containerDropped = (stats.containerDropped || 0) + 1;
         out.push(a);
         return;
@@ -362,18 +443,36 @@ function bindBySkill(annos, elements, skill) {
       }
 
       if (tier === 'global' || (tier === 'semantic' && hitsGlobalHint(a, hints))) {
-        a.level = 'global'; a.page = ''; a.selector = ''; a.selectors = [];
-        a.bindTier = 'global';
         a.bindScore = Math.round(score * 100);
-        a.downgraded = true;
-        a.needsReview = true;
-        a.reason = (a.reason ? a.reason + '；' : '') +
-          (tier === 'global'
-            ? '匹配度 ' + Math.round(score * 100) + '% 低于语义线，转全局'
-            : '内容属全局含义，不绑元素');
-        stats.downgraded++;
+        demote(a, (tier === 'global'
+          ? '匹配度 ' + Math.round(score * 100) + '% 低于语义线，转全局'
+          : '内容属全局含义，不绑元素'));
         out.push(a);
         return;
+      }
+      // 落点错了也要换：全池再找一遍。两种情形改绑：
+      //   ① 池里有元素文字与关键词**精确相等**（100%），比现落点更硬
+      //   ② 现落点分数偏低，候选高出 0.15 以上
+      // 「卡点快闪选材方式」原先跟着一堆「素材混剪…」挤在创作页的素材混剪按钮上，
+      // 而界面上真正对应它的是模版广场「内容形式」里的「卡点快闪」。
+      const exact = tier !== 'direct';
+      if (true) {
+        const better = findDirectCandidate(a, elements, skill);
+        const swapped = better && better.el.selector !== a.selector &&
+          (better.score >= 0.99 || (exact && better.score >= score + 0.15));
+        if (swapped) {
+          a.page = better.el.page || '';
+          a.selector = better.el.selector || '';
+          a.selectors = better.el.selectors || [better.el.selector];
+          a.bindTier = better.score >= tiers.direct ? 'direct' : 'context';
+          a.bindScore = Math.round(better.score * 100);
+          a.rebound = true;
+          a.reason = (a.reason ? a.reason + '；' : '') +
+            '改绑『' + better.evidence.word + '』所在元素';
+          stats.rebound = (stats.rebound || 0) + 1;
+          out.push(a);
+          return;
+        }
       }
       a.bindTier = tier;
       a.bindScore = Math.round(score * 100);
@@ -539,6 +638,69 @@ function mergeSameContext(annos, skill) {
   return { annos: annos, merged: mergedCount, groups: groupCount };
 }
 
+// ---------- 阶段三点二：合并组内落点纠偏 ----------
+//
+// 合并是按「同一落点」做的，可一旦某条的落点本身是错的，它就被裹进了错误的那一组：
+// 「卡点快闪选材方式」跟着一堆「素材混剪…」挤在创作页的素材混剪按钮上，而界面上
+// 真正对应它的是模版广场「内容形式」里的「卡点快闪」。整组看是对的，单条看是错的。
+//
+// 这里只挑证据最硬的一种情况动手：成员在全池里有**文字精确相等**的落点（≥99%），
+// 且与当前组不同 → 摘出来单独绑，并把组重建成「等 N-1 条」。
+function splitMismatchedMembers(annos, elements, skill) {
+  if (!elements || !elements.length) return { split: 0 };
+  const keepers = {};
+  annos.forEach(function (a) { if (!a.mergedInto) keepers[a.id] = a; });
+
+  const byKeeper = {};
+  annos.forEach(function (a) {
+    if (!a.mergedInto || !keepers[a.mergedInto]) return;
+    (byKeeper[a.mergedInto] = byKeeper[a.mergedInto] || []).push(a);
+  });
+
+  let split = 0;
+  Object.keys(byKeeper).forEach(function (kid) {
+    const keeper = keepers[kid];
+    byKeeper[kid].forEach(function (m) {
+      const probe = { level: 'global', title: m.title, rule: m.rule, keywords: m.keywords || [], prdRef: m.prdRef };
+      const hit = findDirectCandidate(probe, elements, skill);
+      if (!hit || hit.score < 0.99 || hit.el.selector === keeper.selector) return;
+      // 只摘「证据最硬」的：唯一候选，或者带动作名的控件（筛选项 / 按钮）
+      if (hit.candidates > 1 && !hit.el.action) return;
+
+      // 摘出来：独立绑定
+      delete m.mergedInto; delete m.mergedReason;
+      m.level = 'element';
+      m.page = hit.el.page || '';
+      m.selector = hit.el.selector || '';
+      m.selectors = hit.el.selectors || [hit.el.selector];
+      m.bindTier = 'direct';
+      m.bindScore = Math.round(hit.score * 100);
+      m.rescued = true;
+      m.reason = (m.reason ? m.reason + '；' : '') +
+        '原组落点不匹配，按『' + hit.evidence.word + '』单独绑定';
+
+      // 组重建：从 parts 里摘掉这一条
+      if (keeper.parts && keeper.parts.length) {
+        const idx = keeper.parts.findIndex(function (p) { return p.title === m.title || p.rule === m.rule; });
+        if (idx >= 0) keeper.parts.splice(idx, 1);
+        if (keeper.parts.length <= 1) {
+          const first = keeper.parts[0];
+          keeper.title = first ? (first.title || keeper.title) : keeper.title;
+          keeper.rule = first ? (first.rule || keeper.rule) : keeper.rule;
+          if (keeper.mergedParts) delete keeper.mergedParts;
+          if (keeper.parts.length === 0) delete keeper.parts;
+        } else {
+          keeper.mergedParts = keeper.parts.length;
+          keeper.title = (keeper.parts[0].title || '') + ' 等 ' + keeper.parts.length + ' 条';
+          keeper.rule = keeper.parts.map(function (p, i) { return (i + 1) + '. ' + (p.rule || ''); }).join('\n');
+        }
+      }
+      split++;
+    });
+  });
+  return { split: split };
+}
+
 // ---------- 阶段三点五：章节落点兜底 ----------
 //
 // 一节 PRD 常常只对应界面上**一处**地方：2.2 整节讲「导入表格」，界面上就是弹窗里那行
@@ -671,6 +833,8 @@ module.exports = {
   dropAcceptance,
   bindBySkill,
   capPerElement,
+  rescueToElement,
+  splitMismatchedMembers,
   mergeSameContext,
   mergeLonelyGlobals,
   finalizeGuards,
