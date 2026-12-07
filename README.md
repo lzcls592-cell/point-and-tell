@@ -181,6 +181,15 @@ node scripts/test-bind-rules.js      # 规则自测：验收剔除、跨段落�
 
 外链不受影响，仍然正常新开。
 
+## 导出稿页面过滤
+
+浮标按批注的 `page` 过滤，切页时重新渲染：
+
+- 导出稿 `render()` 每次重建前清空旧浮标，避免切页只增不减
+- `hashchange` 触发重渲染 + 重新定位
+- `PAGE_MAP` 覆盖 `#imports` / `#result` / `#edit` / `#pack` / `#ideas/burst` 等子路由
+- 管理界面同样按当前页过滤，跨页不会显示别的页面的浮标
+
 ## 数据存放
 
 所有项目数据在 `data/projects/<项目ID>/`：

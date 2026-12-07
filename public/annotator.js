@@ -74,6 +74,42 @@
     if (ph && uniq('[placeholder="' + ph.replace(/"/g, '\\"') + '"]')) {
       push('[placeholder="' + ph.replace(/"/g, '\\"') + '"]');
     }
+    // 祖先语义限定：跨页后结构路径会命中同名位置（如「内容分类」标签 → 「视频总数」标签）
+    function firstClass(node) {
+      var raw = String(node.className || '').trim().split(/\s+/).filter(Boolean);
+      var skip = /^(btn|tab|small|textbtn|chip|active|sel|icon|spacer|actions|between|field)$/i;
+      for (var i = 0; i < raw.length; i++) {
+        if (!skip.test(raw[i]) && raw[i].length > 3) return raw[i];
+      }
+      return '';
+    }
+    function nthAmongSiblings(node) {
+      if (!node.parentNode) return '';
+      var same = Array.prototype.filter.call(node.parentNode.children, function (c) { return c.tagName === node.tagName; });
+      if (same.length <= 1) return '';
+      return ':nth-of-type(' + (same.indexOf(node) + 1) + ')';
+    }
+    var ancestors = [];
+    var up = el.parentNode, hops = 0;
+    while (up && up.nodeType === 1 && hops < 5) {
+      var sel = '';
+      if (up.id) sel = '#' + cssEscape(up.id);
+      else {
+        var ua = up.getAttribute && up.getAttribute('data-a');
+        var ul = up.getAttribute && up.getAttribute('aria-label');
+        if (ua) sel = '[data-a="' + ua.replace(/"/g, '\\"') + '"]';
+        else if (ul) sel = '[aria-label="' + ul.replace(/"/g, '\\"') + '"]';
+      }
+      if (sel) ancestors.push(sel);
+      up = up.parentNode; hops++;
+    }
+    var tagName = el.tagName ? el.tagName.toLowerCase() : '';
+    var cls = firstClass(el);
+    for (var ai = 0; ai < ancestors.length; ai++) {
+      var cand = ancestors[ai] + ' ' + tagName + (cls ? '.' + cssEscape(cls) : '') + nthAmongSiblings(el);
+      if (uniq(cand)) { push(cand); break; }
+    }
+
     // 最后才用结构路径；绝不输出裸 .btn / .tab 这类全页通用类名
     var np = nthPath(el);
     if (np) push(np);
@@ -575,10 +611,25 @@
     }
     return el;
   }
+  function currentPageName() {
+    var h = location.hash || '#ideas';
+    for (var i = 0; i < PAGES.length; i++) {
+      if (h === PAGES[i].hash || h.indexOf(PAGES[i].hash + '/') === 0) return PAGES[i].name;
+    }
+    return '';
+  }
+  function pageMatch(a) {
+    var cur = currentPageName();
+    if (!cur || !a.page) return true;
+    if (a.page.indexOf(cur) >= 0 || cur.indexOf(a.page) >= 0) return true;
+    var parts = String(a.page).split(/[\/·]/).map(function (x) { return x.trim(); }).filter(Boolean);
+    return parts.some(function (p) { return p.indexOf(cur) >= 0 || cur.indexOf(p) >= 0; });
+  }
+
   function renderBadges() {
     clearBadges();
     buildIdMap();
-    var list = annotations.filter(function (a) { return a.level !== 'global' && a.selector; });
+    var list = annotations.filter(function (a) { return a.level !== 'global' && a.selector && pageMatch(a); });
     groups = buildGroups(list);
     // 多个组的定位选择器可能收敛到同一个元素（如都落到同一个 .btn）：
     // 同一元素只出一个浮标，把条数合并进去，避免浮标被避让逻辑排成一列堆叠
@@ -823,6 +874,7 @@
     if (IS_VIEW) {
       renderBadges();
       renderStateSwitcher();
+      window.addEventListener('hashchange', function () { renderBadges(); });
       document.addEventListener('click', function (ev) {
         if (popoverEl && !popoverEl.contains(ev.target)) closePopover();
       });

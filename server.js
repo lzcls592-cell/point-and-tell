@@ -493,9 +493,10 @@ function popupShimTag() {
 
 // 页面 hash → 中文名映射（与 annotator.js 的 PAGES 保持一致）
 const PAGE_MAP = {
-  '#ideas': '创作中心/模版广场', '#ideas/mine': '我的模版',
+  '#ideas': '创作中心/模版广场', '#ideas/mine': '我的模版', '#ideas/burst': '爆款模版',
   '#create': '新建创作', '#reuse': '新建创作（做同款）', '#hook': '新建创作（只用开场）',
-  '#history': '创作记录', '#tools': '工具库', '#effects': '美摄特效配置', '#plaza': '模版广场'
+  '#history': '创作记录', '#tools': '工具库', '#effects': '美摄特效配置', '#plaza': '模版广场',
+  '#imports': '导入记录', '#result': '成片结果', '#edit': '编辑成片', '#pack': '视频包装', '#busy': '生成中'
 };
 
 // 编号浮标脚本（在原型 iframe 内运行）：按当前页面显示对应浮标
@@ -602,6 +603,9 @@ function startTrack(){
     try{mo.observe(document.body,{childList:true,subtree:true});}catch(e){}}
 }
 function render(){
+  // 切页重渲染前先清掉上一页的浮标，否则只增不减、越切越多
+  badges.forEach(function(b){try{b.dom.remove();}catch(e){}});
+  badges=[];
   var byNo={};DATA.numbered.forEach(function(a){byNo[a._no]=a;});
   function clusterAnchor(el){
     var cur=el;
@@ -654,7 +658,7 @@ function hl(no){
   (DATA.groups||[]).forEach(function(g){if(g.nos.indexOf(no)>=0)hlGno(g.gno);});
 }
 function notifyPage(){parent.postMessage({type:'anno:page',hash:location.hash||'#ideas',page:currentPage()},'*');setTimeout(place,120);}
-window.addEventListener('hashchange',notifyPage);
+window.addEventListener('hashchange',function(){notifyPage();render();setTimeout(place,80);});
 window.addEventListener('message',function(ev){var d=ev.data;if(!d)return;
   if(d.type==='anno:hl'){if(d.gno)hlGno(d.gno);else if(d.no)hl(d.no);}
   if(d.type==='anno:page-init')notifyPage();
