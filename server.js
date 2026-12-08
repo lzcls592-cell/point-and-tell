@@ -961,6 +961,20 @@ const REVIEW_SHELL_SCRIPT = `
       return;
     }
     var gs=groupItems();
+    if(!gs.length&&curPage){
+      // 页面名对不上时（下钻页、弹窗、阶段页），本页过滤会把所有批注都排掉，
+      // 表现为「右边什么都没有」。这条路走不通就退回全部，并说清楚原因。
+      var onlyPage=curPage;
+      curPage='';
+      gs=groupItems();
+      if(gs.length){
+        pageLabel.textContent='当前页面：全部（「'+onlyPage+'」没有对应批注）';
+      }else{
+        curPage=onlyPage;
+        list.innerHTML='<div class="rv-empty">'+scope+'暂无批注</div>';
+        return;
+      }
+    }
     if(!gs.length){list.innerHTML='<div class="rv-empty">'+scope+'暂无批注</div>';return;}
     gs.forEach(function(g){
       if(g.items.length===1){list.appendChild(cardEl(g.items[0],true));return;}
@@ -984,6 +998,32 @@ const REVIEW_SHELL_SCRIPT = `
       block.appendChild(head);block.appendChild(body);list.appendChild(block);
     });
   }
+  // 定位并高亮某个编号分组；返回是否找到
+  function pulseGno(gno){
+    var head=document.querySelector('.rv-group-head[data-gno="'+gno+'"]');
+    if(head){
+      var block=head.parentNode;
+      var body=block.querySelector('.rv-group-body');
+      if(body&&body.style.display==='none'){body.style.display='';head.querySelector('.rv-gtoggle').textContent='收起';}
+      block.scrollIntoView({behavior:'smooth',block:'start'});
+      block.classList.add('active');
+      sparkle(head.querySelector('.rv-gno'),3);
+      popOnce(head.querySelector('.rv-gno'));
+      setTimeout(function(){block.classList.remove('active')},1500);
+      return true;
+    }
+    var g=(D.groups||[]).filter(function(x){return x.gno===gno})[0];
+    if(g&&g.nos&&g.nos.length){
+      var card=list.querySelector('.rv-card[data-no="'+g.nos[0]+'"]');
+      if(card){
+        card.scrollIntoView({behavior:'smooth',block:'center'});
+        card.classList.add('active');
+        sparkle(card.querySelector('.rv-no'),3);
+        return true;
+      }
+    }
+    return false;
+  }
   document.querySelectorAll('.rv-tab').forEach(function(t){t.onclick=function(){
     document.querySelectorAll('.rv-tab').forEach(function(x){x.classList.remove('active')});
     t.classList.add('active');curTab=t.dataset.tab;render();
@@ -992,21 +1032,17 @@ const REVIEW_SHELL_SCRIPT = `
     if(d.type==='anno:page'){curPage=d.page||'';render();}
     if(d.type==='anno:gselect'){
       if(curTab!=='elem'){var tb=document.querySelector('.rv-tab[data-tab="elem"]');if(tb)tb.click();}
-      var head=document.querySelector('.rv-group-head[data-gno="'+d.gno+'"]');
-      if(head){
-        var block=head.parentNode;
-        var body=block.querySelector('.rv-group-body');
-        if(body&&body.style.display==='none'){body.style.display='';head.querySelector('.rv-gtoggle').textContent='收起';}
-        block.scrollIntoView({behavior:'smooth',block:'start'});
-        block.classList.add('active');
-        sparkle(head.querySelector('.rv-gno'),3);
-        popOnce(head.querySelector('.rv-gno'));
-        setTimeout(function(){block.classList.remove('active')},1500);
-      }else{
-        var g=(D.groups||[]).filter(function(x){return x.gno===d.gno})[0];
-        if(g&&g.nos.length){
-          var card=list.querySelector('.rv-card[data-no="'+g.nos[0]+'"]');
-          if(card){card.scrollIntoView({behavior:'smooth',block:'center'});card.classList.add('active');}
+      // 先在当前页范围内找；找不到（页面名对不上、或这条批注属于别的页）就把页面过滤放开重试。
+      // 不放开的话，左边浮标能点、右边一片「暂无批注」，等于没法评审。
+      if(!pulseGno(d.gno)){
+        var keep=curPage;
+        curPage='';
+        render();
+        if(!pulseGno(d.gno)){
+          curPage=keep; render();
+          var g=(D.groups||[]).filter(function(x){return x.gno===d.gno})[0];
+          var t=g&&g.nos&&g.nos.length?g.nos[0]:'';
+          pageLabel.textContent='这条批注不属于当前页'+(t?('（编号 '+t+'）'):'')+'，切换页面后可见';
         }
       }
     }
