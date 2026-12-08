@@ -1237,9 +1237,14 @@ async function handleApi(req, res, pathname, query) {
     const p = path.join(projectDir(id), 'prototype.html');
     if (!fs.existsSync(p)) return sendJson(res, 404, { error: '尚未上传原型' });
     const protoHtml = fs.readFileSync(p, 'utf8');
+    // 带 mtime 做版本号：改了批注脚本/样式，浏览器不会拿旧缓存
+    let assetV = '';
+    try {
+      assetV = '?v=' + fs.statSync(path.join(__dirname, 'public/annotator.js')).mtimeMs;
+    } catch (e) {}
     const inject =
-      '<link rel="stylesheet" href="/annotator.css">' +
-      '<script src="/annotator.js"><' + '/script>';
+      '<link rel="stylesheet" href="/annotator.css' + assetV + '">' +
+      '<script src="/annotator.js' + assetV + '"><' + '/script>';
     let out = protoHtml;
     // 新窗口拦截脚本必须在原型自己的 click 监听之前注册
     const hPos = out.indexOf('<head>');

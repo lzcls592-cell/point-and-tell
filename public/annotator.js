@@ -18,6 +18,7 @@
   var groups = [];
   var highlightEl = null;
   var picking = false;
+  var armed = false;         // 准星是否已开启（picking 为真但 armed 为假时= 浏览模式）
   var multiPick = false;
   var popoverEl = null;
 
@@ -712,6 +713,8 @@
       badges.push(b);
     });
     positionBadges();
+    // 切页面、重渲染可能把工具条连根拔掉，选元素过程中丢了就补回来
+    if (picking && !document.querySelector('.annokit-pickbar')) renderPickbar();
   }
   function onBadgeClick(b) {
     var ids = (b.getAttribute('data-ids') || '').split(',').filter(Boolean);
@@ -756,34 +759,112 @@
   }
 
   // ---- 选择模式（仅 edit 模式） ----
+  //
+  // 两段式：先进「浏览」，可以正常切下钻页、打开弹窗；找到位置后再点「开始选择元素」
+  // 才开准星。早先一点就开准星，进去之后所有点击都被吃掉，压根到不了下钻页和弹窗。
+  function pickbar() {
+    var bar = document.querySelector('.annokit-pickbar');
+    if (bar) return bar;
+    bar = document.createElement('div');
+    bar.className = 'annokit-pickbar';
+    bar.innerHTML =
+      '<div class="akp-title">绑定元素</div>' +
+      '<div class="akp-step"></div>' +
+      '<div class="akp-tip"></div>' +
+      '<div class="akp-acts"></div>';
+    // 工具条自己不能当落点，也不许把点击转给原型。
+    // 注意用冒泡阶段：在捕获阶段 stopPropagation 会把自己内部按钮的 click 一起掐掉
+    bar.addEventListener('click', function (e) { e.stopPropagation(); });
+    bar.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+    document.body.appendChild(bar);
+    return bar;
+  }
+
+  function renderPickbar() {
+    if (!picking) {
+      var old = document.querySelector('.annokit-pickbar');
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+      return;
+    }
+    var bar = pickbar();
+    var step = bar.querySelector('.akp-step');
+    var tip = bar.querySelector('.akp-tip');
+    var acts = bar.querySelector('.akp-acts');
+    acts.innerHTML = '';
+    if (armed) {
+      bar.classList.add('armed');
+      step.textContent = '第 2 步 · 点选元素';
+      tip.textContent = '把鼠标移到目标控件上，点一下就绑上去';
+      addPickBtn(acts, '返回浏览', function () { disarmPick(); });
+    } else {
+      bar.classList.remove('armed');
+      step.textContent = '第 1 步 · 先找位置';
+      tip.textContent = '切到下钻页面、打开弹窗都随你，找到要绑的地方再点右边';
+      addPickBtn(acts, '开始选择元素', function () { armPick(); }, true);
+    }
+    addPickBtn(acts, '取消', function () {
+      stopPick();
+      window.parent.postMessage({ type: 'anno:cancel' }, '*');
+    });
+  }
+
+  function addPickBtn(box, label, fn, primary) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'akp-btn' + (primary ? ' primary' : '');
+    b.textContent = label;
+    b.addEventListener('click', function (e) {
+      e.preventDefault(); e.stopPropagation(); fn();
+    });
+    box.appendChild(b);
+  }
+
   function startPick() {
     if (IS_VIEW) return;
-    if (picking) stopPick();   // 重复进入时先清掉上一轮的高亮与监听
+    if (picking) stopPick();
     multiPick = false;
     picking = true;
-    document.body.style.cursor = 'crosshair';
-    highlightEl = document.createElement('div');
-    highlightEl.className = 'annokit-highlight';
-    document.body.appendChild(highlightEl);
-    document.addEventListener('mousemove', onPickMove, true);
-    document.addEventListener('click', onPickClick, true);
+    armed = false;              // 进来先是浏览，不拦点击
+    renderPickbar();
     document.addEventListener('keydown', onPickKey, true);
   }
+
+  function armPick() {
+    if (!picking) return;
+    armed = true;
+    document.body.style.cursor = 'crosshair';
+    if (!highlightEl) {
+      highlightEl = document.createElement('div');
+      highlightEl.className = 'annokit-highlight';
+      document.body.appendChild(highlightEl);
+    }
+    document.addEventListener('mousemove', onPickMove, true);
+    document.addEventListener('click', onPickClick, true);
+    renderPickbar();
+  }
+
+  function disarmPick() {
+    armed = false;
+    document.body.style.cursor = '';
+    if (highlightEl && highlightEl.parentNode) highlightEl.parentNode.removeChild(highlightEl);
+    highlightEl = null;
+    document.removeEventListener('mousemove', onPickMove, true);
+    document.removeEventListener('click', onPickClick, true);
+    renderPickbar();
+  }
+
   function startMultiPick() {
     if (IS_VIEW) return;
     if (picking) stopPick();
     multiPick = true;
     picking = true;
-    document.body.style.cursor = 'crosshair';
-    highlightEl = document.createElement('div');
-    highlightEl.className = 'annokit-highlight';
-    document.body.appendChild(highlightEl);
-    document.addEventListener('mousemove', onPickMove, true);
-    document.addEventListener('click', onPickClick, true);
-    document.addEventListener('keydown', onPickKey, true);
+    renderPickbar();
+    armPick();                  // 多选场景由徽章触发，直接开准星
+    multiPick = true;
   }
   function stopPick() {
     picking = false;
+    armed = false;
     multiPick = false;
     document.body.style.cursor = '';
     if (highlightEl && highlightEl.parentNode) highlightEl.parentNode.removeChild(highlightEl);
@@ -791,11 +872,13 @@
     document.removeEventListener('mousemove', onPickMove, true);
     document.removeEventListener('click', onPickClick, true);
     document.removeEventListener('keydown', onPickKey, true);
+    renderPickbar();
   }
   function onPickMove(ev) {
-    if (!picking || !highlightEl) return;
+    if (!picking || !armed || !highlightEl) return;
     var el = ev.target;
     if (!el || el.nodeType !== 1) return;
+    if (el.closest && el.closest('.annokit-pickbar')) { highlightEl.style.width = '0px'; return; }
     var r = el.getBoundingClientRect();
     highlightEl.style.left = r.left + 'px';
     highlightEl.style.top = r.top + 'px';
@@ -803,10 +886,13 @@
     highlightEl.style.height = r.height + 'px';
   }
   function onPickClick(ev) {
-    if (!picking) return;
+    if (!picking || !armed) return;
+    var el = ev.target;
+    // 工具条上的点击照常走按钮逻辑，别当落点
+    if (el && el.closest && el.closest('.annokit-pickbar')) return;
+    if (el && el.closest && el.closest('.annokit-badge')) return;
     ev.preventDefault();
     ev.stopPropagation();
-    var el = ev.target;
     if (!el || el.nodeType !== 1) return;
     var sels = makeSelectors(el);
     if (multiPick) {
@@ -828,10 +914,10 @@
     stopPick();
   }
   function onPickKey(ev) {
-    if (ev.key === 'Escape') {
-      stopPick();
-      window.parent.postMessage({ type: multiPick ? 'anno:multipick-end' : 'anno:cancel' }, '*');
-    }
+    if (ev.key !== 'Escape') return;
+    if (armed) { disarmPick(); return; }   // 先退回浏览，再按一次才退出
+    stopPick();
+    window.parent.postMessage({ type: multiPick ? 'anno:multipick-end' : 'anno:cancel' }, '*');
   }
 
   // ---- 消息处理（edit 模式） ----

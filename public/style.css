@@ -670,6 +670,10 @@ textarea.short { min-height: 56px; }
 :root[data-theme="dark"] .g-block-head .g-gno { color: #211B27; }
 .g-block-head .g-count { font-size: 12px; font-weight: 800; color: var(--text-2); }
 .g-block-head .g-page { font-size: 11px; color: var(--muted); font-weight: 600; }
+.g-block-head .g-rebind {
+  margin-left: auto; padding: 4px 10px; font-size: 11px; border-radius: 9px;
+}
+.g-block-head .g-toggle { white-space: nowrap; }
 .g-block-head .g-toggle {
   margin-left: auto;
   font-size: 11px;

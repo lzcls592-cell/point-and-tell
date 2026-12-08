@@ -18,7 +18,7 @@ let pendingSel = null;
 let currentFilter = '';
 let pageMap = {};
 let listSeg = 'elem';
-let pendingBindId = null;
+let pendingBindIds = [];   // 改绑目标：单条或整组，可能多个 id
 let pickOn = false;
 
 let currentModel = 'flash';
@@ -41,8 +41,15 @@ async function api(path, opts = {}) {
   }
   return r;
 }
+let pendingFrameMsgs = [];
 function postToFrame(d) {
-  if (frame.contentWindow) frame.contentWindow.postMessage(d, '*');
+  // iframe 还在加载 / 被换成 about:blank 时消息会静默丢失。
+  // 丢了就表现为「点了改绑，右下角工具条不出来」，所以先排队，load 后补发。
+  if (!frame.contentWindow || frame.classList.contains('blank')) {
+    pendingFrameMsgs.push(d);
+    return;
+  }
+  frame.contentWindow.postMessage(d, '*');
 }
 
 /* ---------- 项目 ---------- */
@@ -253,6 +260,12 @@ async function loadProtoFrame() {
 }
 frame.addEventListener('load', () => {
   if (currentId) postToFrame({ type: 'anno:load', annotations });
+  // 加载前排队的指令（选元素等）在这里补发
+  if (pendingFrameMsgs.length) {
+    const q = pendingFrameMsgs.slice();
+    pendingFrameMsgs = [];
+    q.forEach((m) => { try { frame.contentWindow.postMessage(m, '*'); } catch (e) {} });
+  }
 });
 
 /* ---------- PRD ---------- */
@@ -516,6 +529,9 @@ function openSingle(a) {
   editingId = a ? a.id : null;
   $('btn-anno-del').style.display = a ? '' : 'none';
   $('btn-anno-add-here').style.display = 'none';
+  // 只在编辑既有批注时给改绑入口：新加的还没落库，改绑会 404
+  const rb = $('btn-anno-rebind');
+  if (rb) rb.style.display = a && a.selector !== undefined ? '' : 'none';
   if (!a) {
     currentType = 'field';
     $('modal-title').textContent = '添加批注';
@@ -550,6 +566,8 @@ function openGroup(gno, ids, focusId) {
   $('modal-title').textContent = first.title || '（无标题）';
   $('btn-anno-del').style.display = '';
   $('btn-anno-add-here').style.display = '';
+  const rbG = $('btn-anno-rebind');
+  if (rbG) rbG.style.display = '';
   fillEditor(currentAnno());
   renderGroupList();
   updateSaveLabel();
@@ -572,6 +590,14 @@ function closeModal() {
   pendingSel = null;
   groupCtx = null;
   renderList();
+}
+
+// 改绑：把当前正在编辑的这条（聚合模式下是整组）挪到另一个元素上
+function rebindCurrent() {
+  const ids = groupCtx ? groupCtx.ids.slice() : (editingId ? [editingId] : []);
+  if (!ids.length) return;
+  closeModal();          // 先把编辑器里的改动落库，再出去选元素
+  startBindMany(ids);
 }
 
 // 在本组同一个控件下新增一条
@@ -696,6 +722,7 @@ function annCard(a, gno) {
     '<div class="ann-ref"></div>' +
     '<div class="ann-actions">' +
     '<button class="a-locate">定位</button>' +
+    '<button class="a-rebind ghost">改绑</button>' +
     '<button class="a-edit">编辑</button>' +
     '<button class="a-del">删除</button>' +
     '</div>';
@@ -726,6 +753,7 @@ function annCard(a, gno) {
   }
   card.querySelector('.ann-ref').textContent = a.prdRef ? ('来源：' + a.prdRef) : '';
   card.querySelector('.a-locate').onclick = () => { switchTab('proto'); postToFrame({ type: 'anno:highlight', id: a.id }); };
+  card.querySelector('.a-rebind').onclick = () => startBindMany([a.id]);
   card.querySelector('.a-edit').onclick = () => openModal('edit', a);
   card.querySelector('.a-del').onclick = async () => {
     if (!confirm('删除这条批注？' + (a.title ? '\n' + a.title : ''))) return;
@@ -743,12 +771,14 @@ function groupBlock(g, items) {
   const head = document.createElement('div');
   head.className = 'g-block-head';
   head.innerHTML = '<span class="g-gno"></span><span class="g-count"></span>' +
-    '<span class="g-page"></span><span class="g-toggle"></span>';
+    '<span class="g-page"></span><button class="g-rebind ghost" type="button">改绑整组</button><span class="g-toggle"></span>';
   head.querySelector('.g-gno').textContent = g.gno;
   head.querySelector('.g-count').textContent = items.length + ' 条';
   head.querySelector('.g-page').textContent = g.page || '';
   head.querySelector('.g-toggle').textContent = open ? '收起' : '展开';
   head.onclick = () => { groupOpen[g.key] = !open; renderList(); };
+  const grb = head.querySelector('.g-rebind');
+  if (grb) grb.onclick = (ev) => { ev.stopPropagation(); startBindMany(items.map((x) => x.id)); };
   el.appendChild(head);
   if (!open) return el;
   const rows = document.createElement('div');
@@ -844,10 +874,15 @@ function globalCard(a) {
   return card;
 }
 
-// 进入点选模式，把选中的元素绑给这条全局批注
+// 进入点选模式，把选中的元素绑给这条（或这一组）批注
 function startBind(annoId) {
-  const a = annotations.find((x) => x.id === annoId);
-  if (!a || !currentId) return;
+  startBindMany(Array.isArray(annoId) ? annoId : [annoId]);
+}
+
+function startBindMany(ids) {
+  const list = (ids || []).map((id) => annotations.find((x) => x.id === id)).filter(Boolean);
+  const a = list[0];
+  if (!currentId || !a) { alert('找不到要改绑的批注，刷新一下再试'); return; }
   // 没有原型时无法点选，直接提示，不要只亮一根提示条让人干等
   if (!frame.getAttribute('src') || frame.classList.contains('blank')) {
     const tip = $('global-tip');
@@ -857,13 +892,45 @@ function startBind(annoId) {
     }
     return;
   }
-  pendingBindId = annoId;
+  pendingBindIds = list.map((x) => x.id);
   switchTab('proto');
   setPicking(true);
   // 关键：必须通知 iframe 进入拾取模式，只改父页面状态是点不中的
   postToFrame({ type: 'anno:pick' });
   const txt = $('pick-bar').querySelector('.pick-text');
-  if (txt) txt.textContent = '点选「' + (a.title || '这条批注') + '」要挂的元素（Esc 取消）';
+  if (txt) {
+    const label = list.length > 1 ? ('这 ' + list.length + ' 条批注') : ('「' + (a.title || '这条批注') + '」');
+    txt.textContent = '把 ' + label + ' 绑到元素：先切页面或打开弹窗，再点右下角「开始选择元素」';
+  }
+}
+
+// 一次改绑多条（聚合弹窗里整组改绑）
+async function bindAnnosToElement(ids, selector, selectors, page) {
+  if (ids.length <= 1) return bindAnnoToElement(ids[0], selector, selectors, page);
+  let ok = 0;
+  for (const id of ids) {
+    try {
+      const r = await api('/api/projects/' + currentId + '/annotations/' + id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ level: 'element', selector: selector, selectors: selectors, page: page })
+      });
+      const d = await r.json();
+      const i = annotations.findIndex((x) => x.id === id);
+      if (i >= 0 && d.annotation) annotations[i] = d.annotation;
+      ok++;
+    } catch (e) { /* 单条失败不影响其他 */ }
+  }
+  renderList();
+  postFrameLoad();
+  switchTab('list');
+  switchListSeg('elem');
+  const tip = $('global-tip');
+  if (tip) {
+    tip.textContent = ok + ' 条批注已改绑到这个元素';
+    tip.classList.add('ok');
+    setTimeout(() => { tip.classList.remove('ok'); }, 3000);
+  }
 }
 
 async function bindAnnoToElement(id, selector, selectors, page) {
@@ -880,10 +947,10 @@ async function bindAnnoToElement(id, selector, selectors, page) {
     // 让 iframe 重新渲染浮标，否则回到原型页看不到刚绑上的这一条
     postFrameLoad();
     switchTab('list');
-    switchListSeg('global');
+    switchListSeg('elem');   // 绑到元素了，就该在元素段里看到它
     const tip = $('global-tip');
     if (tip) {
-      tip.textContent = '已绑定「' + ((d.annotation && d.annotation.title) || '') + '」到元素，可在元素批注里查看';
+      tip.textContent = '已绑定「' + ((d.annotation && d.annotation.title) || '') + '」到元素';
       tip.classList.add('ok');
       setTimeout(() => { tip.classList.remove('ok'); }, 3000);
     }
@@ -1287,12 +1354,12 @@ window.addEventListener('message', (ev) => {
   if (!d || !d.type) return;
   if (d.type === 'anno:picked') {
     setPicking(false);
-    if (pendingBindId) {
-      const bindId = pendingBindId;
-      pendingBindId = null;
+    if (pendingBindIds.length) {
+      const ids = pendingBindIds.slice();
+      pendingBindIds = [];
       const h = d.hash || '';
       const pg = (pageMap && (pageMap[h] || pageMap[h.split('/')[0]])) || '';
-      bindAnnoToElement(bindId, d.selector, d.selectors, pg);
+      bindAnnosToElement(ids, d.selector, d.selectors, pg);
       return;
     }
     pendingSel = { selector: d.selector, selectors: d.selectors };
@@ -1347,8 +1414,8 @@ function setPicking(on) {
   $('pick-bar').classList.toggle('on', on);
 }
 function cancelPick() {
-  if (pendingBindId) {
-    pendingBindId = null;
+  if (pendingBindIds.length) {
+    pendingBindIds = [];
     const txt = $('pick-bar').querySelector('.pick-text');
     if (txt) txt.textContent = '在原型上点选要批注的元素';
   }
@@ -1357,6 +1424,8 @@ function cancelPick() {
   postToFrame({ type: 'anno:cancel' });
 }
 
+const rebindBtn = $('btn-anno-rebind');
+if (rebindBtn) rebindBtn.onclick = rebindCurrent;
 $('btn-add-anno').onclick = () => {
   if (pickOn) { cancelPick(); return; }
   switchTab('proto');
