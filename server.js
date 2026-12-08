@@ -897,9 +897,9 @@ const REVIEW_SHELL_SCRIPT = `
     ink.style.cssText='width:'+size+'px;height:'+size+'px;left:'+(e.clientX-r.left-size/2)+'px;top:'+(e.clientY-r.top-size/2)+'px';
     el.appendChild(ink);setTimeout(function(){if(ink.parentNode)ink.parentNode.removeChild(ink)},580);
   },{passive:true});
-  function sec(label,text,cls){
+  function sec(label,text,cls,html){
     if(!text)return '';
-    var body = (cls==='rule') ? mdRender.render(text) : esc(text);
+    var body = (cls==='rule') ? (html || esc(text)) : esc(text);
     return '<div class="rv-sec '+cls+'"><div class="lb">'+label+'</div><div class="tx'+(cls==='rule'?' md-body':'')+'">'+body+'</div></div>';
   }
   function pageMatch(a){
@@ -922,7 +922,7 @@ const REVIEW_SHELL_SCRIPT = `
     var no=withNo?'<span class="rv-no">'+a._no+'</span>':'';
     return '<div class="rv-card'+(a.table?' rv-table-card':'')+'" data-no="'+(a._no||'')+'" data-id="'+esc(a.id)+'">'+
       '<div><span class="rv-ref">'+(a.prdRef?'PRD '+esc(a.prdRef):'')+'</span>'+no+'<span class="rv-title">'+esc(a.title||'（无标题）')+'</span></div>'+
-      sec('规则',a.rule,'rule')+sec('评审意见',a.review,'rev')+
+      sec('规则',a.rule,'rule',a.ruleHtml)+sec('评审意见',a.review,'rev')+
       tableHtml(a.table)+
       (a.reason?'<div class="rv-sec"><div class="lb">归位依据</div><div class="tx">'+esc(a.reason)+'</div></div>':'')+
       '</div>';
@@ -952,6 +952,11 @@ const REVIEW_SHELL_SCRIPT = `
     return order;
   }
   function render(){
+    try{ renderInner(); }catch(e){
+      list.innerHTML='<div class="rv-empty">批注渲染出错：'+(e&&e.message?e.message:e)+'</div>';
+    }
+  }
+  function renderInner(){
     pageLabel.textContent=curPage?('当前页面：'+curPage):'当前页面：全部';
     list.innerHTML='';
     var scope=curPage?('「'+curPage+'」'):'';
