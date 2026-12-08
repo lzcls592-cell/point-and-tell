@@ -3,6 +3,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
 const { execFile } = require('child_process');
 // 绑定规则的唯一执行器：阈值、层级、兜底、合并全部来自 prompts/bind.md
 const bindEngine = require('./bind-engine');
@@ -171,6 +172,16 @@ function listProjects() {
 }
 
 function saveMeta(id, meta) { writeJson(path.join(projectDir(id), 'meta.json'), meta); }
+
+// 分享链接 → 项目 id
+function findProjectByShareToken(token) {
+  if (!token) return '';
+  for (const m of listProjects()) {
+    const meta = projectMeta(m.id);
+    if (meta && meta.shareToken && meta.shareToken === token) return m.id;
+  }
+  return '';
+}
 
 
 
@@ -1724,6 +1735,34 @@ async function handleApi(req, res, pathname, query) {
     return sendJson(res, 200, { ok: true });
   }
 
+  // 在线分享：生成（或复用）一个分享 token
+  if (pathname === '/api/projects/' + id + '/share' && req.method === 'POST') {
+    const meta = projectMeta(id);
+    if (!meta) return sendJson(res, 404, { error: '项目不存在' });
+    if (!meta.shareToken) {
+      meta.shareToken = crypto.randomBytes(6).toString('hex');
+      meta.shareAt = Date.now();
+      saveMeta(id, meta);
+    }
+    const urls = [];
+    const nets = os.networkInterfaces();
+    Object.keys(nets).forEach((name) => {
+      (nets[name] || []).forEach((n) => {
+        if (n.family === 'IPv4' && !n.internal) urls.push('http://' + n.address + ':' + PORT + '/share/' + meta.shareToken);
+      });
+    });
+    urls.push('http://127.0.0.1:' + PORT + '/share/' + meta.shareToken);
+    return sendJson(res, 200, { token: meta.shareToken, urls });
+  }
+  // 撤销分享
+  if (pathname === '/api/projects/' + id + '/share' && req.method === 'DELETE') {
+    const meta = projectMeta(id);
+    if (!meta) return sendJson(res, 404, { error: '项目不存在' });
+    delete meta.shareToken; delete meta.shareAt;
+    saveMeta(id, meta);
+    return sendJson(res, 200, { ok: true });
+  }
+
   // 导出
   if (pathname === '/api/projects/' + id + '/export/annotated' && req.method === 'GET') {
     const html = buildAnnotatedHtml(id);
@@ -1776,6 +1815,31 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   const pathname = u.pathname;
   try {
+  // 分享页：每次请求现读 annotations.json 现渲染，同事刷新即拿最新
+  if (pathname.indexOf('/share/') === 0 && req.method === 'GET') {
+    const token = pathname.slice('/share/'.length).replace(/\/$/, '');
+    const proj = findProjectByShareToken(token);
+    if (!proj) return sendText(res, 404, '链接已失效');
+    const html = buildAnnotatedHtml(proj);
+    if (!html) return sendText(res, 404, '这个项目还没有原型');
+    // 右下角一颗小胶囊：说明这是实时只读页，几秒后自动淡出，不挡评审
+    const note =
+      '<style>#ak-share-note{position:fixed;right:16px;bottom:16px;z-index:99999;background:#2F2A45;color:#fff;' +
+      'font:600 12px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:8px 14px;border-radius:12px;' +
+      'box-shadow:0 6px 20px rgba(40,30,60,.28);transition:opacity .6s;pointer-events:none}' +
+      '#ak-share-note b{color:#FFD86B}</style>' +
+      '<div id="ak-share-note">在线共享 · <b>只读</b> · 刷新即最新</div>' +
+      '<script>setTimeout(function(){var n=document.getElementById("ak-share-note");if(n){n.style.opacity="0";' +
+      'setTimeout(function(){n.remove()},700)}},4200);<\/script>';
+    const bodyPos2 = html.lastIndexOf('</body>');
+    const out2 = bodyPos2 !== -1 ? (html.slice(0, bodyPos2) + note + html.slice(bodyPos2)) : (html + note);
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store'   // 必须实时，否则同事看到的还是旧批注
+    });
+    return res.end(out2);
+  }
+
     if (pathname.startsWith('/api/')) {
       await handleApi(req, res, pathname, u.searchParams);
     } else {

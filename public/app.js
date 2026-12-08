@@ -1424,6 +1424,29 @@ document.addEventListener('keydown', (e) => {
 });
 $('btn-refresh').onclick = () => loadProtoFrame();
 
+// 分享：生成一个只读在线地址，同事打开即看，刷新即拿最新批注
+$('btn-share').onclick = async () => {
+  if (!currentId) { alert('先选一个项目'); return; }
+  const btn = $('btn-share');
+  const old = btn.textContent;
+  btn.textContent = '生成中…';
+  try {
+    const r = await api('/api/projects/' + currentId + '/share', { method: 'POST' });
+    const d = await r.json();
+    const urls = d.urls || [];
+    const lan = urls.filter((u) => u.indexOf('127.0.0.1') < 0);
+    const pick = lan[0] || urls[0] || (location.origin + '/share/' + d.token);
+    try { await navigator.clipboard.writeText(pick); } catch (e) {}
+    const extra = lan.length > 1 ? ('\n\n其他可用地址：\n' + lan.slice(1).join('\n')) : '';
+    alert('分享链接已复制到剪贴板：\n' + pick + extra +
+      '\n\n· 同事打开就是只读批注稿，不需要登录\n· 你改了批注，他们刷新就是最新的\n· 这个地址在同一局域网内可用；跨网络需要内网穿透');
+  } catch (e) {
+    alert('生成失败：' + e.message);
+  } finally {
+    btn.textContent = old;
+  }
+};
+
 document.querySelectorAll('#tabs .tab').forEach((t) => {
   t.onclick = () => switchTab(t.dataset.tab);
 });
