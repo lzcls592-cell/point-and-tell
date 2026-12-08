@@ -490,9 +490,14 @@ const BADGE_CSS = `
 .md-body p:first-child{margin-top:0}
 .md-body ul,.md-body ol{margin:5px 0;padding-left:18px}
 .md-body code{background:rgba(139,127,212,.14);padding:1px 4px;border-radius:4px;font-size:.92em}
-.md-body table.md-table{width:100%;border-collapse:collapse;margin:6px 0;font-size:11px;line-height:1.45;background:#fff}
-.md-body table.md-table th{background:#F3E6F7;color:#5C4FA8;text-align:left;padding:5px 7px;font-weight:800}
-.md-body table.md-table td{border-top:1px solid rgba(139,127,212,.18);padding:5px 7px;vertical-align:top;word-break:break-word}
+.md-body table.md-table{width:100%;min-width:400px;border-collapse:collapse;margin:6px 0;font-size:11px;line-height:1.45;background:#fff;border:1px solid rgba(139,127,212,.25)}
+.md-body table.md-table th{background:#F3E6F7;color:#5C4FA8;text-align:left;padding:5px 7px;font-weight:800;border-right:1px solid rgba(139,127,212,.28);border-bottom:1px solid rgba(139,127,212,.25)}
+.md-body table.md-table td{border-right:1px solid rgba(139,127,212,.18);border-bottom:1px solid rgba(139,127,212,.18);padding:5px 7px;vertical-align:top;word-break:break-word}
+.md-body table.md-table th:last-child,.md-body table.md-table td:last-child{border-right:0}
+.md-body table.md-table tbody tr:nth-child(even) td{background:rgba(139,127,212,.04)}
+.md-body table.md-table tbody tr:last-child td{border-bottom:0}
+.md-body table.md-table th:first-child,.md-body table.md-table td:first-child{min-width:70px}
+.gd-rule{overflow-x:auto}
 .annokit-badge{position:absolute;z-index:2147483000;min-width:22px;height:22px;padding:0 6px;border-radius:11px;
 background:#F8C73F;color:#1A1815;font:800 12px/22px "JetBrains Mono",ui-monospace,"Heiti SC",sans-serif;
 font-variant-numeric:tabular-nums;text-align:center;cursor:pointer;
@@ -756,14 +761,18 @@ html,body{margin:0;padding:0;height:100%;
 .rv-sec{margin-top:12px}
 .rv-sec .lb{font-size:10px;font-weight:800;color:#9A90A6;margin-bottom:4px;letter-spacing:.8px}
 .rv-sec .tx{font-size:12px;line-height:1.7;color:#4A4553;white-space:pre-wrap;font-weight:600}
-.rv-sec .tx.md-body{white-space:normal}
+.rv-sec .tx.md-body{white-space:normal;overflow-x:auto}
 .md-body p{margin:6px 0}
 .md-body p:first-child{margin-top:0}
 .md-body ul,.md-body ol{margin:6px 0;padding-left:20px}
 .md-body code{background:#F3E6F7;padding:1px 5px;border-radius:5px;font-size:.92em}
-.md-body table.md-table{width:100%;border-collapse:collapse;font-size:11.5px;line-height:1.5;margin:8px 0;background:#fff}
-.md-body table.md-table th{background:#F3E6F7;color:#5C4FA8;text-align:left;padding:6px 8px;font-weight:800}
-.md-body table.md-table td{border-top:1px solid rgba(139,127,212,.18);padding:6px 8px;vertical-align:top;word-break:break-word}
+.md-body table.md-table{width:100%;min-width:440px;border-collapse:collapse;font-size:11.5px;line-height:1.5;margin:8px 0;background:#fff;border:1px solid rgba(139,127,212,.25)}
+.md-body table.md-table th{background:#F3E6F7;color:#5C4FA8;text-align:left;padding:6px 8px;font-weight:800;border-right:1px solid rgba(139,127,212,.28);border-bottom:1px solid rgba(139,127,212,.25)}
+.md-body table.md-table td{border-right:1px solid rgba(139,127,212,.18);border-bottom:1px solid rgba(139,127,212,.18);padding:6px 8px;vertical-align:top;word-break:break-word}
+.md-body table.md-table th:last-child,.md-body table.md-table td:last-child{border-right:0}
+.md-body table.md-table tbody tr:nth-child(even) td{background:rgba(139,127,212,.04)}
+.md-body table.md-table tbody tr:last-child td{border-bottom:0}
+.md-body table.md-table th:first-child,.md-body table.md-table td:first-child{min-width:80px}
 .rv-sec.rule .lb{color:#E86A80}.rv-sec.exc .lb{color:#F2A65A}.rv-sec.acc .lb{color:#3E9B88}
 .rv-empty{color:#9A90A6;font-size:13px;font-weight:700;padding:40px 12px;text-align:center}
 .rv-pop{animation:rvPop .38s cubic-bezier(.34,1.4,.64,1)}
@@ -1660,7 +1669,11 @@ function serveStatic(req, res, pathname) {
   }
   const ext = path.extname(file).toLowerCase();
   const body = fs.readFileSync(file);
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+  // 改完样式刷新就能看到，不用手工强刷缓存
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': 'no-cache'
+  });
   res.end(body);
 }
 
