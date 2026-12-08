@@ -1424,6 +1424,20 @@ document.addEventListener('keydown', (e) => {
 });
 $('btn-refresh').onclick = () => loadProtoFrame();
 
+// 项目栏抽屉：收起后主区域铺满，边缘留一颗按钮随时展开
+function setSidebar(collapsed) {
+  document.body.classList.toggle('sidebar-collapsed', collapsed);
+  try { localStorage.setItem('annokit-sidebar-collapsed', collapsed ? '1' : '0'); } catch (e) {}
+  // iframe 自己监听 resize 重排浮标，不用重载（重载会丢掉当前页和滚动位置）
+}
+try {
+  if (localStorage.getItem('annokit-sidebar-collapsed') === '1') {
+    document.body.classList.add('sidebar-collapsed');
+  }
+} catch (e) {}
+$('btn-sidebar-toggle').onclick = () => setSidebar(true);
+$('btn-sidebar-open').onclick = () => setSidebar(false);
+
 // 本地改完批注 → 推到云端，同事刷新分享页即见最新
 $('btn-sync').onclick = async () => {
   if (!currentId) { alert('先选一个项目'); return; }
