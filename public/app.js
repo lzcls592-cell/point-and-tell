@@ -1433,7 +1433,9 @@ $('btn-share').onclick = async () => {
   try {
     const r = await api('/api/projects/' + currentId + '/share', { method: 'POST' });
     const d = await r.json();
-    const urls = d.urls || [];
+    // 云端发布页带平台 sharecode 才能访问，转发给同事时要一起带上
+    const sc = new URLSearchParams(location.search).get('sharecode');
+    const urls = (d.urls || []).map((u) => sc ? (u + (u.indexOf('?') >= 0 ? '&' : '?') + 'sharecode=' + encodeURIComponent(sc)) : u);
     const lan = urls.filter((u) => u.indexOf('127.0.0.1') < 0);
     const pick = lan[0] || urls[0] || (location.origin + '/share/' + d.token);
     try { await navigator.clipboard.writeText(pick); } catch (e) {}

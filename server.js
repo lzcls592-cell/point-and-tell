@@ -1744,14 +1744,18 @@ async function handleApi(req, res, pathname, query) {
       meta.shareAt = Date.now();
       saveMeta(id, meta);
     }
+    // 优先用请求来源拼地址：云端部署时 host 是公网域名，拼局域网 IP 反而没用
     const urls = [];
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http';
+    if (host) urls.push(proto + '://' + host + '/share/' + meta.shareToken);
     const nets = os.networkInterfaces();
     Object.keys(nets).forEach((name) => {
       (nets[name] || []).forEach((n) => {
         if (n.family === 'IPv4' && !n.internal) urls.push('http://' + n.address + ':' + PORT + '/share/' + meta.shareToken);
       });
     });
-    urls.push('http://127.0.0.1:' + PORT + '/share/' + meta.shareToken);
+    if (!urls.length) urls.push('http://127.0.0.1:' + PORT + '/share/' + meta.shareToken);
     return sendJson(res, 200, { token: meta.shareToken, urls });
   }
   // 撤销分享
@@ -1851,6 +1855,6 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log('AnnoKit 已启动： http://localhost:' + PORT);
 });
