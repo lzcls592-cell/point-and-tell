@@ -19,6 +19,7 @@
   var highlightEl = null;
   var picking = false;
   var armed = false;         // 准星是否已开启（picking 为真但 armed 为假时= 浏览模式）
+  var lastDlgOpen = false;   // 上一次是否检测到弹窗，用于把工具条重新提到 top layer
   var multiPick = false;
   var popoverEl = null;
 
@@ -638,6 +639,19 @@
         // 浮标一多就形成 MutationObserver → place → 改样式 → MO 的死循环，主线程饿死。
         mo.observe(document.body, { childList: true, subtree: true });
       } catch (e) { }
+      // 弹窗开合改的是 dialog 的 open 属性（节点没增删），上面的观察器看不见。
+      // 单独盯 open 属性：工具条在 top layer 的层级要跟着重排。attributeFilter 挡住
+      // style/class 就不会再次踩到上面那个死循环。
+      try {
+        var moOpen = new MutationObserver(function () {
+          if (!picking) return;
+          var dlgOpen = !!document.querySelector('dialog[open]');
+          if (dlgOpen !== lastDlgOpen) { lastDlgOpen = dlgOpen; raisePickbar(); }
+        });
+        moOpen.observe(document.documentElement, {
+          attributes: true, attributeFilter: ['open'], subtree: true
+        });
+      } catch (e) { }
     }
   }
   // 同一张卡片/同一区域里的批注合并成一枚浮标，而不是每个 DOM 元素各出一枚
@@ -715,6 +729,11 @@
     positionBadges();
     // 切页面、重渲染可能把工具条连根拔掉，选元素过程中丢了就补回来
     if (picking && !document.querySelector('.annokit-pickbar')) renderPickbar();
+    // 弹窗开了/关了：工具条被 dialog 的 top layer 压住，要重新提到最上
+    if (picking) {
+      var dlgOpen = !!document.querySelector('dialog[open]');
+      if (dlgOpen !== lastDlgOpen) { lastDlgOpen = dlgOpen; raisePickbar(); }
+    }
   }
   function onBadgeClick(b) {
     var ids = (b.getAttribute('data-ids') || '').split(',').filter(Boolean);
@@ -767,6 +786,10 @@
     if (bar) return bar;
     bar = document.createElement('div');
     bar.className = 'annokit-pickbar';
+    // 原型弹窗走的是 dialog.showModal()，dialog 和它的 ::backdrop 都在浏览器
+    // 的 top layer 里，z-index 再大也压不过。工具条必须自己也进 top layer
+    // （Popover API），否则一开导入弹窗就被遮罩盖住，点都点不到。
+    if (typeof bar.showPopover === 'function') bar.setAttribute('popover', 'manual');
     // 标题行兼拖拽手柄 + 收起按钮：弹窗一开，右下角这块正好压住要绑的地方，
     // 挡着就点不到，所以必须能挪走、也能缩成一颗胶囊
     bar.innerHTML =
@@ -791,7 +814,18 @@
       f.textContent = bar.classList.contains('folded') ? '+' : '—';
       f.title = bar.classList.contains('folded') ? '展开' : '收起';
     });
+    raisePickbar();
     return bar;
+  }
+
+  // 把工具条提到 top layer 最上面（弹窗后开的话会被压在下面）
+  function raisePickbar() {
+    var bar = document.querySelector('.annokit-pickbar');
+    if (!bar || typeof bar.showPopover !== 'function') return;
+    try {
+      if (bar.matches(':popover-open')) bar.hidePopover();
+      bar.showPopover();
+    } catch (e) { /* 老浏览器没有 popover，退回普通定位 */ }
   }
 
   // 工具条位置记忆：挪过一次就别每次都回到挡人的地方

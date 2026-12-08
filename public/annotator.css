@@ -124,6 +124,14 @@
   font: 400 12px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
   color: #4a4a55;
 }
+/* popover 会带自己的定位与边框，必须清掉才能按 left/bottom 定位 */
+.annokit-pickbar[popover] {
+  inset: auto;
+  margin: 0;
+  border: 1px solid #d9d5ee;
+  background: #fff;
+  max-width: 320px;
+}
 .annokit-pickbar.armed { border-color: #8B7FD4; box-shadow: 0 10px 30px rgba(92, 79, 168, 0.28); }
 .annokit-pickbar .akp-head {
   display: flex;
