@@ -690,6 +690,37 @@ window.addEventListener('message',function(ev){var d=ev.data;if(!d)return;
   if(d.type==='anno:hl'){if(d.gno)hlGno(d.gno);else if(d.no)hl(d.no);}
   if(d.type==='anno:page-init')notifyPage();
 });
+// 点页面元素也定位批注：评审习惯直接点控件，而不是找那枚小浮标。
+// 只发消息不拦截默认行为，原型该开弹窗还开弹窗。
+document.addEventListener('click',function(ev){
+  var el=ev.target;
+  if(!el||el.nodeType!==1)return;
+  if(el.closest&&el.closest('.annokit-badge'))return;      // 浮标自己有处理
+  // 从点击处往上找：点到的可能是控件里的 span，浮标锚在父节点上
+  var node=el,hit=null;
+  while(node&&node!==document.body&&!hit){
+    for(var i=0;i<badges.length;i++){
+      var b=badges[i];
+      if(b.el===node){hit=b;break;}
+    }
+    node=node.parentElement;
+  }
+  var gno = hit ? hit.gno : null;
+  // 兜底：浮标没渲染出来（例如区块级批注当前视图不存在）时，按选择器直接认
+  if(!gno && DATA.numbered){
+    for(var k=0;k<DATA.numbered.length;k++){
+      var a=DATA.numbered[k];
+      if(!a.selector)continue;
+      try{ if(!el.matches(a.selector)) continue; }catch(e){ continue; }
+      var gs=(DATA.groups||[]);
+      for(var t=0;t<gs.length;t++){ if(gs[t].nos.indexOf(a._no)>=0){ gno=gs[t].gno; break; } }
+      if(gno)break;
+    }
+  }
+  if(!gno)return;
+  hlGno(gno);
+  try{parent.postMessage({type:'anno:gselect',gno:gno},'*');}catch(e){}
+},true);
 startTrack();
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(function(){render();notifyPage()},300)});
 else setTimeout(function(){render();notifyPage()},300);
