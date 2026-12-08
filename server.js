@@ -433,7 +433,8 @@ function buildAnnotatedHtml(id) {
 
   const title = (meta && meta.name) || '原型批注稿';
   const total = (numbered.length + globalAnnos.length);
-  const stat = '共 ' + total + ' 条：' + numbered.length + ' 元素批注 · ' + globalAnnos.length + ' 全局规则';
+  // 说清楚「条数」和「浮标个数」不是一回事：同一个控件上多条批注共用一枚浮标
+  const stat = '共 ' + total + ' 条：' + numbered.length + ' 元素批注（落在 ' + groups.length + ' 个位置）· ' + globalAnnos.length + ' 全局规则';
 
   // 字体内嵌：单文件导出用 file:// 打开，不能外链，把 woff2 转 base64 内联
   let fontFace = '';
@@ -668,12 +669,31 @@ function render(){
   merged.forEach(function(g){
     var d=document.createElement('div');
     d.className='annokit-badge'+(g.count>1?' pill':'');
-    d.textContent=g.count>1?(g.gno+'·'+g.count):g.gno;
-    d.title=(g.page?('['+g.page+'] '):'')+(g.count>1?(g.count+' 条规则 · '+(g.title||'')):(g.title||g.gno));
-    d.onclick=function(ev){ev.stopPropagation();hlGno(g.gno);parent.postMessage({type:'anno:gselect',gno:g.gno},'*');};
+    // 一枚浮标可能压着两个控件组的批注（浮标按位置聚簇，右侧按控件分组）。
+    // 只显示第一个组号会让人拿着编号去右边找不到，所以把簇里所有组号都报出来。
+    var label=compactGnos(g.gnos&&g.gnos.length?g.gnos:[g.gno]);
+    d.textContent=label;
+    d.title=(g.page?('['+g.page+'] '):'')+
+      (g.gnos&&g.gnos.length>1?('含 '+g.gnos.join('、')+' 组 · '):'')+
+      (g.count>1?(g.count+' 条规则 · '+(g.title||'')):(g.title||g.gno));
+    d.onclick=function(ev){
+      ev.stopPropagation();
+      var first=(g.gnos&&g.gnos.length)?g.gnos[0]:g.gno;
+      hlGno(first);
+      try{parent.postMessage({type:'anno:gselect',gno:first},'*');}catch(e){}
+    };
     document.body.appendChild(d);badges.push({el:g.el,dom:d,gno:g.gno,gnos:g.gnos,nos:g.nos,anno:g.anno});
   });
   place();
+}
+// 07,08,09 → 07-09；07,09 → 07、09
+function compactGnos(list){
+  var arr=(list||[]).filter(Boolean).slice().sort();
+  if(arr.length<=1)return arr[0]||'';
+  var nums=arr.map(function(x){return parseInt(x,10)});
+  var seq=nums.every(function(n,i){return i===0||n===nums[i-1]+1;});
+  if(seq&&arr.length<=4)return arr[0]+'-'+arr[arr.length-1];
+  return arr.join('、');
 }
 function hlGno(gno){
   badges.forEach(function(b){
