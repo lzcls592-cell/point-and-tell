@@ -112,7 +112,7 @@
 /* ---------- 选元素工具条（两段式：先浏览，再点选） ---------- */
 .annokit-pickbar {
   position: fixed;
-  right: 18px;
+  left: 18px;
   bottom: 18px;
   z-index: 2147483000;
   width: 268px;
@@ -125,12 +125,38 @@
   color: #4a4a55;
 }
 .annokit-pickbar.armed { border-color: #8B7FD4; box-shadow: 0 10px 30px rgba(92, 79, 168, 0.28); }
+.annokit-pickbar .akp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: move;
+  user-select: none;
+  margin-bottom: 6px;
+}
+.annokit-pickbar.dragging { opacity: .92; }
 .annokit-pickbar .akp-title {
   font-weight: 700;
   font-size: 13px;
   color: #2f2a45;
-  margin-bottom: 6px;
+  flex: 1;
 }
+.annokit-pickbar .akp-fold {
+  border: 0;
+  background: #efecfb;
+  color: #5c4fa8;
+  width: 20px;
+  height: 20px;
+  border-radius: 7px;
+  font: 700 13px/1 inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.annokit-pickbar .akp-fold:hover { background: #e2dcf7; }
+/* 收起：缩成一颗胶囊，不压页面内容 */
+.annokit-pickbar.folded { width: auto; padding: 6px 10px; }
+.annokit-pickbar.folded .akp-head { margin-bottom: 0; }
+.annokit-pickbar.folded .akp-title { font-size: 12px; }
+.annokit-pickbar.folded .akp-body { display: none; }
 .annokit-pickbar .akp-step {
   display: inline-block;
   font-size: 11px;

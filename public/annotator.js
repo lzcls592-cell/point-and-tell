@@ -767,17 +767,81 @@
     if (bar) return bar;
     bar = document.createElement('div');
     bar.className = 'annokit-pickbar';
+    // 标题行兼拖拽手柄 + 收起按钮：弹窗一开，右下角这块正好压住要绑的地方，
+    // 挡着就点不到，所以必须能挪走、也能缩成一颗胶囊
     bar.innerHTML =
-      '<div class="akp-title">绑定元素</div>' +
+      '<div class="akp-head"><span class="akp-title">绑定元素</span>' +
+      '<button type="button" class="akp-fold" title="收起 / 展开">—</button></div>' +
+      '<div class="akp-body">' +
       '<div class="akp-step"></div>' +
       '<div class="akp-tip"></div>' +
-      '<div class="akp-acts"></div>';
+      '<div class="akp-acts"></div>' +
+      '</div>';
     // 工具条自己不能当落点，也不许把点击转给原型。
     // 注意用冒泡阶段：在捕获阶段 stopPropagation 会把自己内部按钮的 click 一起掐掉
     bar.addEventListener('click', function (e) { e.stopPropagation(); });
     bar.addEventListener('mousedown', function (e) { e.stopPropagation(); });
     document.body.appendChild(bar);
+    restoreBarPos(bar);
+    makeBarDraggable(bar);
+    bar.querySelector('.akp-fold').addEventListener('click', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      bar.classList.toggle('folded');
+      var f = bar.querySelector('.akp-fold');
+      f.textContent = bar.classList.contains('folded') ? '+' : '—';
+      f.title = bar.classList.contains('folded') ? '展开' : '收起';
+    });
     return bar;
+  }
+
+  // 工具条位置记忆：挪过一次就别每次都回到挡人的地方
+  var BAR_POS_KEY = 'annokit.pickbar.pos';
+  function saveBarPos(bar) {
+    try {
+      var r = bar.getBoundingClientRect();
+      localStorage.setItem(BAR_POS_KEY, JSON.stringify({
+        l: Math.round(r.left), t: Math.round(r.top)
+      }));
+    } catch (e) {}
+  }
+  function restoreBarPos(bar) {
+    var pos = null;
+    try { pos = JSON.parse(localStorage.getItem(BAR_POS_KEY) || 'null'); } catch (e) {}
+    if (pos && typeof pos.l === 'number' && typeof pos.t === 'number') {
+      bar.style.left = Math.max(4, Math.min(pos.l, window.innerWidth - 60)) + 'px';
+      bar.style.top = Math.max(4, Math.min(pos.t, window.innerHeight - 40)) + 'px';
+      bar.style.right = 'auto';
+      bar.style.bottom = 'auto';
+    }
+  }
+  function makeBarDraggable(bar) {
+    var head = bar.querySelector('.akp-head');
+    var dragging = false, ox = 0, oy = 0;
+    head.addEventListener('mousedown', function (e) {
+      if (e.target.closest('.akp-fold')) return;
+      dragging = true;
+      var r = bar.getBoundingClientRect();
+      ox = e.clientX - r.left; oy = e.clientY - r.top;
+      bar.style.left = r.left + 'px';
+      bar.style.top = r.top + 'px';
+      bar.style.right = 'auto';
+      bar.style.bottom = 'auto';
+      bar.classList.add('dragging');
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', function (e) {
+      if (!dragging) return;
+      var l = Math.max(0, Math.min(e.clientX - ox, window.innerWidth - bar.offsetWidth));
+      var t = Math.max(0, Math.min(e.clientY - oy, window.innerHeight - bar.offsetHeight));
+      bar.style.left = l + 'px';
+      bar.style.top = t + 'px';
+    }, true);
+    document.addEventListener('mouseup', function () {
+      if (!dragging) return;
+      dragging = false;
+      bar.classList.remove('dragging');
+      saveBarPos(bar);
+    }, true);
   }
 
   function renderPickbar() {
@@ -794,12 +858,12 @@
     if (armed) {
       bar.classList.add('armed');
       step.textContent = '第 2 步 · 点选元素';
-      tip.textContent = '把鼠标移到目标控件上，点一下就绑上去';
+      tip.textContent = '鼠标移到目标控件上，点一下即绑。挡着就拖标题挪开';
       addPickBtn(acts, '返回浏览', function () { disarmPick(); });
     } else {
       bar.classList.remove('armed');
       step.textContent = '第 1 步 · 先找位置';
-      tip.textContent = '切到下钻页面、打开弹窗都随你，找到要绑的地方再点右边';
+      tip.textContent = '切页面、开弹窗都随你；挡着就拖标题挪开，或点 — 收起';
       addPickBtn(acts, '开始选择元素', function () { armPick(); }, true);
     }
     addPickBtn(acts, '取消', function () {
