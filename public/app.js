@@ -304,14 +304,11 @@ async function saveAnnotations() {
 function renderTypeGrid() {
   const grid = $('type-grid');
   grid.innerHTML = '';
-  const locked = !!editingTable;
   Object.keys(ANNO_TYPES).forEach((k) => {
-    if (locked && k !== 'table') return;
     const d = document.createElement('div');
-    d.className = 'type-opt' + (k === currentType ? ' active' : '') + (locked ? ' locked' : '');
+    d.className = 'type-opt' + (k === currentType ? ' active' : '');
     d.textContent = ANNO_TYPES[k].label;
     d.onclick = () => {
-      if (locked) return;
       currentType = k;
       renderTypeGrid();
     };
@@ -351,64 +348,29 @@ function currentAnno() {
   return annotations.find((x) => x.id === groupCtx.cur) || null;
 }
 
-/* ---------- 表格批注：可编辑表格 ---------- */
-let editingTable = null;   // 当前编辑器里的表格数据副本
+/* ---------- 规则：Markdown 编辑 + 实时预览 ---------- */
+const MD = window.AnnoMD || { render: (x) => '<p>' + escHtml(x) + '</p>', hasTable: () => false, fromTable: () => '', fromClipboard: () => '' };
 
-function renderTableEditor(tbl) {
-  const wrap = $('table-field');
-  if (!tbl) { wrap.style.display = 'none'; editingTable = null; return; }
-  wrap.style.display = '';
-  editingTable = JSON.parse(JSON.stringify(tbl));
-  $('table-hint').textContent = editingTable.section ? '· ' + editingTable.section : '';
-  const cols = editingTable.columns || [];
-  $('ann-table-head').innerHTML = '<tr>' +
-    cols.map((c) => '<th>' + escHtml(c) + '</th>').join('') + '</tr>';
-  renderTableRows();
+function renderRulePreview() {
+  const box = $('rule-preview');
+  if (!box) return;
+  const raw = $('ann-rule').value || '';
+  if (!raw.trim()) { box.innerHTML = ''; box.style.display = 'none'; return; }
+  box.style.display = '';
+  box.innerHTML = MD.render(raw);
 }
 
-// 把编辑中的表格写回当前批注（单条/聚合模式都适用）
-function syncTableToAnno() {
-  if (!editingTable) return;
-  const a = groupCtx ? currentAnno() : annotations.find((x) => x.id === editingId);
-  if (!a) return;
-  a.table = JSON.parse(JSON.stringify(editingTable));
+// 旧的表格型批注（存的是结构化 a.table）在打开时一次性搬进规则里，
+// 之后就没有「表格栏」这回事了，表格只是规则里的 md 文本
+function migrateTableToRule(a) {
+  if (!a || !a.table) return false;
+  const mdTable = MD.fromTable(a.table);
+  const base = String(a.rule || '').trim();
+  a.rule = (base && !MD.hasTable(base)) ? (base + '\n\n' + mdTable) : (base || mdTable);
   a.updatedAt = Date.now();
-}
-
-function renderTableRows() {
-  const body = $('ann-table-body');
-  if (!editingTable) { body.innerHTML = ''; return; }
-  body.innerHTML = '';
-  editingTable.rows.forEach((r, i) => {
-    const tr = document.createElement('tr');
-    (r.cells || []).forEach((cell, ci) => {
-      const td = document.createElement('td');
-      // 多行输入：表格里的规则经常是一整句话，单行 input 会把后半截吃掉
-      const inp = document.createElement('textarea');
-      inp.rows = 1;
-      inp.value = cell || '';
-      inp.dataset.row = i; inp.dataset.col = ci;
-      inp.title = cell || '';
-      const grow = () => { inp.style.height = 'auto'; inp.style.height = (inp.scrollHeight + 2) + 'px'; };
-      inp.oninput = () => {
-        editingTable.rows[i].cells[ci] = inp.value;
-        grow();
-        syncTableToAnno(); scheduleSave();
-      };
-      td.appendChild(inp); tr.appendChild(td);
-      requestAnimationFrame(grow);
-    });
-    const tdDel = document.createElement('td');
-    const del = document.createElement('button');
-    del.type = 'button'; del.className = 'table-del'; del.textContent = '×';
-    del.title = '删除此行';
-    del.onclick = () => {
-      editingTable.rows.splice(i, 1);
-      syncTableToAnno(); renderTableRows(); scheduleSave();
-    };
-    tdDel.appendChild(del); tr.appendChild(tdDel);
-    body.appendChild(tr);
-  });
+  delete a.table;
+  scheduleSave();
+  return true;
 }
 
 function fillEditor(a) {
@@ -418,7 +380,8 @@ function fillEditor(a) {
   $('ann-rule').value = a.rule || a.content || '';
   $('ann-review').value = a.review || '';
   $('ann-prdref').value = a.prdRef || '';
-  renderTableEditor(a.table || null);
+  migrateTableToRule(a);      // 老表格批注在这里转成 md，之后只认规则文本
+  renderRulePreview();
   renderTypeGrid();
 }
 
@@ -430,7 +393,6 @@ function readEditor() {
     review: $('ann-review').value.trim(),
     prdRef: $('ann-prdref').value.trim()
   };
-  if (editingTable) v.table = JSON.parse(JSON.stringify(editingTable));
   return v;
 }
 
@@ -446,17 +408,15 @@ function flushCurrent() {
   const a = currentAnno();
   if (!a) return false;
   const v = readEditor();
-  const sameTable = JSON.stringify(a.table || null) === JSON.stringify(v.table || null);
   const same = a.type === v.type && (a.title || '') === v.title &&
     (a.rule || a.content || '') === v.rule && (a.review || '') === v.review &&
-    (a.prdRef || '') === v.prdRef && sameTable;
+    (a.prdRef || '') === v.prdRef;
   if (same) return false;
   a.type = v.type;
   a.title = v.title;
   a.rule = v.rule;
   a.review = v.review;
   a.prdRef = v.prdRef;
-  if (v.table) a.table = v.table;
   a.updatedAt = Date.now();
   scheduleSave();
   renderGroupList();
@@ -538,6 +498,7 @@ function openSingle(a) {
     $('modal-title').textContent = '添加批注';
     ['ann-title', 'ann-rule', 'ann-review', 'ann-prdref']
       .forEach((k) => { $(k).value = ''; });
+    renderRulePreview();
   } else {
     $('modal-title').textContent = '编辑批注';
     fillEditor(a);
@@ -646,7 +607,6 @@ async function saveAnnotation() {
       a.type = v.type; a.title = v.title;
       a.rule = v.rule; a.review = v.review;
       a.prdRef = v.prdRef;
-      if (v.table) a.table = v.table;
       a.updatedAt = Date.now();
     }
   } else {
@@ -658,7 +618,6 @@ async function saveAnnotation() {
       selectors: pendingSel.selectors,
       type: v.type, title: v.title, rule: v.rule,
       review: v.review, prdRef: v.prdRef,
-      table: v.table || undefined,
       createdAt: Date.now(), updatedAt: Date.now()
     });
   }
@@ -697,17 +656,6 @@ async function deleteCurrentAnnotation() {
   updateSaveLabel();
   await saveAnnotations();
 }
-function tableCardHtml(a) {
-  if (!a.table) return '';
-  const t = a.table;
-  const rows = (t.rows || []).slice(0, 4).map((r) =>
-    '<div class="tc-row">' + (r.cells || []).map((c) => '<span>' + escHtml(c) + '</span>').join('') + '</div>').join('');
-  return '<div class="table-card"><div class="tc-head">表格 ' + escHtml(t.tableId || '') +
-    ' · ' + (t.rows || []).length + ' 行 · ' + escHtml(t.rowRange || '') + '</div>' +
-    '<div class="tc-cols">' + (t.columns || []).map((c) => '<span>' + escHtml(c) + '</span>').join('') + '</div>' +
-    rows + ((t.rows || []).length > 4 ? '<div class="tc-more">…其余 ' + ((t.rows || []).length - 4) + ' 行点开查看</div>' : '') + '</div>';
-}
-
 function annCard(a, gno) {
   const t = ANNO_TYPES[a.type] || { label: a.type || '未分类', color: '#888780' };
   const card = document.createElement('div');
@@ -743,15 +691,19 @@ function annCard(a, gno) {
   segs.forEach(([label, val]) => {
     if (!val) return;
     const line = document.createElement('div');
-    line.innerHTML = '<b>' + label + '：</b>';
-    line.appendChild(document.createTextNode(val));
+    if (label === '规则') {
+      // 规则里可能是 Markdown（表格最常见），渲染出来才看得懂
+      line.innerHTML = '<b>规则：</b>';
+      const wrap = document.createElement('div');
+      wrap.className = 'md-body';
+      wrap.innerHTML = MD.render(val);
+      line.appendChild(wrap);
+    } else {
+      line.innerHTML = '<b>' + label + '：</b>';
+      line.appendChild(document.createTextNode(val));
+    }
     body.appendChild(line);
   });
-  if (a.table) {
-    const tw = document.createElement('div');
-    tw.innerHTML = tableCardHtml(a);
-    body.appendChild(tw.firstChild);
-  }
   card.querySelector('.ann-ref').textContent = a.prdRef ? ('来源：' + a.prdRef) : '';
   card.querySelector('.a-locate').onclick = () => { switchTab('proto'); postToFrame({ type: 'anno:highlight', id: a.id }); };
   card.querySelector('.a-rebind').onclick = () => startBindMany([a.id]);
@@ -1523,6 +1475,27 @@ document.querySelectorAll('.filter-btn').forEach((b) => {
 });
 
 $('btn-anno-save').onclick = saveAnnotation;
+$('ann-rule').addEventListener('input', renderRulePreview);
+$('ann-rule').addEventListener('paste', (e) => {
+  // 从 Excel / 飞书 / 网页复制表格，粘进来是 HTML 或 TSV，直接转成 md 表格
+  const cd = e.clipboardData;
+  if (!cd) return;
+  const html = cd.getData('text/html');
+  const text = cd.getData('text/plain');
+  const mdTable = MD.fromClipboard(html || text);
+  if (!mdTable) return;
+  e.preventDefault();
+  const ta = e.target;
+  const s0 = ta.selectionStart, s1 = ta.selectionEnd;
+  const val = ta.value;
+  const before = val.slice(0, s0);
+  const after = val.slice(s1);
+  const pad = before && !/\n\s*$/.test(before) ? '\n\n' : '';
+  ta.value = before + pad + mdTable + (after && !/^\s*\n/.test(after) ? '\n\n' : '') + after;
+  ta.selectionStart = ta.selectionEnd = (before + pad + mdTable).length;
+  renderRulePreview();
+  if (groupCtx) { flushCurrent(); } else { scheduleSave(); }
+});
 $('btn-anno-cancel').onclick = closeModal;
 $('btn-anno-del').onclick = deleteCurrentAnnotation;
 $('btn-anno-add-here').onclick = addAnnotationHere;
@@ -1531,12 +1504,6 @@ document.querySelectorAll('.list-seg-btn').forEach((b) => {
 });
 $('global-search').oninput = () => renderGlobalList();
 
-$('btn-table-addrow').onclick = () => {
-  if (!editingTable) return;
-  const n = (editingTable.columns || []).length;
-  editingTable.rows.push({ cells: Array(n).fill(''), note: '' });
-  syncTableToAnno(); renderTableRows(); scheduleSave();
-};
 $('modal-mask').onclick = (e) => { if (e.target === $('modal-mask')) closeModal(); };
 // 切页/关页面前兜底落盘，避免自动保存的改动丢失
 window.addEventListener('beforeunload', () => {

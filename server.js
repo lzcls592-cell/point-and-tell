@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 // 绑定规则的唯一执行器：阈值、层级、兜底、合并全部来自 prompts/bind.md
 const bindEngine = require('./bind-engine');
+const mdRender = require('./public/md.js');
 const { extractHintElements } = require('./proto-hints');
 const protoMaper = require('./proto-map');
 
@@ -319,6 +320,9 @@ function regroupTableAnnotations(annos, tables) {
     const id = 'tb' + crypto.createHash('md5')
       .update(g.table.id + '|' + g.items.map((x) => x.anno.id).join(','))
       .digest('hex').slice(0, 9);
+    // 表格直接长成 Markdown 写在规则里：编辑页不再有单独的表格栏，
+    // 卡片、详情、导出稿都按同一段文本渲染，改一处即可
+    const mdTable = mdRender.fromGrid(g.table.columns || [], rows);
     const tableAnno = {
       id,
       level: g.level,
@@ -327,15 +331,14 @@ function regroupTableAnnotations(annos, tables) {
       selectors: g.selectors,
       type: 'table',
       title: g.table.section + (g.level === 'global' ? '（全局）' : ''),
-      rule: g.table.section + '：' + g.items.length + ' 条规则，原表 ' + rowRange + '。',
+      rule: g.table.section + '：' + g.items.length + ' 条规则，原表 ' + rowRange + '。\n\n' + mdTable,
       review: '',
       prdRef: g.table.section,
-      table: {
+      tableMeta: {
         tableId: g.table.id,
         section: g.table.section,
-        columns: g.table.columns,
         rowRange: rowRange,
-        rows: rows
+        rows: g.items.length
       },
       keywords: [],
       reason: '表格合并：' + g.table.id + ' · ' + rowRange + ' · ' + g.items.length + ' 行',
@@ -380,7 +383,16 @@ function buildAnnotatedHtml(id) {
     selector: g.selector,
     title: g.title
   }));
-  const annoData = JSON.stringify({ numbered, groups, global: globalAnnos, types: ANNO_TYPES, pageMap: PAGE_MAP });
+  // 规则里现在是 Markdown（表格很常见）。在服务端渲染成 HTML 一起带进导出稿，
+  // 前端就不用再内联一份 md 解析器，导出体积也不涨。
+  const withRuleHtml = (a) => Object.assign({}, a, { ruleHtml: mdRender.render(a.rule || a.content || '') });
+  const annoData = JSON.stringify({
+    numbered: numbered.map(withRuleHtml),
+    groups,
+    global: globalAnnos.map(withRuleHtml),
+    types: ANNO_TYPES,
+    pageMap: PAGE_MAP
+  });
 
   // history shim 必须注入到所有原型脚本【之前】：file:// 下 srcdoc iframe origin 为 null，
   // Vue Router 初始化时调 replaceState 会抛 SecurityError 导致整个应用不渲染。
@@ -473,6 +485,14 @@ function escHtml(s) {
 
 // 编号浮标样式（注入原型 iframe）——与管理界面同一套黄色浮标
 const BADGE_CSS = `
+/* 规则里的 Markdown：导出稿的浮层/抽屉要能直接把表格渲染出来 */
+.md-body p{margin:5px 0}
+.md-body p:first-child{margin-top:0}
+.md-body ul,.md-body ol{margin:5px 0;padding-left:18px}
+.md-body code{background:rgba(139,127,212,.14);padding:1px 4px;border-radius:4px;font-size:.92em}
+.md-body table.md-table{width:100%;border-collapse:collapse;margin:6px 0;font-size:11px;line-height:1.45;background:#fff}
+.md-body table.md-table th{background:#F3E6F7;color:#5C4FA8;text-align:left;padding:5px 7px;font-weight:800}
+.md-body table.md-table td{border-top:1px solid rgba(139,127,212,.18);padding:5px 7px;vertical-align:top;word-break:break-word}
 .annokit-badge{position:absolute;z-index:2147483000;min-width:22px;height:22px;padding:0 6px;border-radius:11px;
 background:#F8C73F;color:#1A1815;font:800 12px/22px "JetBrains Mono",ui-monospace,"Heiti SC",sans-serif;
 font-variant-numeric:tabular-nums;text-align:center;cursor:pointer;
@@ -736,6 +756,14 @@ html,body{margin:0;padding:0;height:100%;
 .rv-sec{margin-top:12px}
 .rv-sec .lb{font-size:10px;font-weight:800;color:#9A90A6;margin-bottom:4px;letter-spacing:.8px}
 .rv-sec .tx{font-size:12px;line-height:1.7;color:#4A4553;white-space:pre-wrap;font-weight:600}
+.rv-sec .tx.md-body{white-space:normal}
+.md-body p{margin:6px 0}
+.md-body p:first-child{margin-top:0}
+.md-body ul,.md-body ol{margin:6px 0;padding-left:20px}
+.md-body code{background:#F3E6F7;padding:1px 5px;border-radius:5px;font-size:.92em}
+.md-body table.md-table{width:100%;border-collapse:collapse;font-size:11.5px;line-height:1.5;margin:8px 0;background:#fff}
+.md-body table.md-table th{background:#F3E6F7;color:#5C4FA8;text-align:left;padding:6px 8px;font-weight:800}
+.md-body table.md-table td{border-top:1px solid rgba(139,127,212,.18);padding:6px 8px;vertical-align:top;word-break:break-word}
 .rv-sec.rule .lb{color:#E86A80}.rv-sec.exc .lb{color:#F2A65A}.rv-sec.acc .lb{color:#3E9B88}
 .rv-empty{color:#9A90A6;font-size:13px;font-weight:700;padding:40px 12px;text-align:center}
 .rv-pop{animation:rvPop .38s cubic-bezier(.34,1.4,.64,1)}
@@ -782,7 +810,9 @@ const GLOBAL_DOCK_SCRIPT = `
     gs.forEach(function(a,i){
       var d=document.createElement('div');d.className='gd-item';
       var t=document.createElement('b');t.textContent=(i+1)+'. '+(a.title||a.type||'全局规则');d.appendChild(t);
-      var r=document.createElement('div');r.textContent=a.rule||a.content||'';d.appendChild(r);
+      var r=document.createElement('div');r.className='gd-rule md-body';
+      if(a.ruleHtml){r.innerHTML=a.ruleHtml;}else{r.textContent=a.rule||a.content||'';}
+      d.appendChild(r);
       if(a.reason){var k=document.createElement('div');k.className='gd-k';k.textContent=a.reason;d.appendChild(k);}
       body.appendChild(d);
     });
@@ -827,7 +857,11 @@ const REVIEW_SHELL_SCRIPT = `
     ink.style.cssText='width:'+size+'px;height:'+size+'px;left:'+(e.clientX-r.left-size/2)+'px;top:'+(e.clientY-r.top-size/2)+'px';
     el.appendChild(ink);setTimeout(function(){if(ink.parentNode)ink.parentNode.removeChild(ink)},580);
   },{passive:true});
-  function sec(label,text,cls){if(!text)return '';return '<div class="rv-sec '+cls+'"><div class="lb">'+label+'</div><div class="tx">'+esc(text)+'</div></div>';}
+  function sec(label,text,cls){
+    if(!text)return '';
+    var body = (cls==='rule') ? mdRender.render(text) : esc(text);
+    return '<div class="rv-sec '+cls+'"><div class="lb">'+label+'</div><div class="tx'+(cls==='rule'?' md-body':'')+'">'+body+'</div></div>';
+  }
   function pageMatch(a){
     if(!curPage||!a.page)return true;
     if(a.page.indexOf(curPage)>=0||curPage.indexOf(a.page)>=0)return true;
@@ -971,7 +1005,7 @@ function buildListMarkdown(id, meta) {
   annotations.forEach((a, i) => {
     const t = ANNO_TYPES[a.type] || { label: a.type || '未分类' };
     const esc = (s) => String(s || '').replace(/\|/g, '\\|').replace(/\n/g, '<br>');
-    lines.push('| B-' + String(i + 1).padStart(3, '0') + ' | ' + t.label + ' | ' + esc(a.title) + ' | ' + esc(a.content) + ' | ' + esc(a.prdRef) + ' |');
+    lines.push('| B-' + String(i + 1).padStart(3, '0') + ' | ' + t.label + ' | ' + esc(a.title) + ' | ' + esc(a.rule || a.content) + ' | ' + esc(a.prdRef) + ' |');
   });
   lines.push('');
   return lines.join('\n');
@@ -1000,7 +1034,7 @@ function buildPrintHtml(id, meta) {
       '<div class="anno-head"><span class="no">' + no + '</span>' +
       '<span class="tag" style="border-color:' + t.color + ';color:' + t.color + '">' + t.label + '</span>' +
       '<span class="title">' + esc(a.title || '（无标题）') + '</span></div>' +
-      '<div class="body">' + esc(a.content || '').replace(/\n/g, '<br>') + '</div>' +
+      '<div class="body md-body">' + mdRender.render(a.rule || a.content || '') + '</div>' +
       (a.prdRef ? '<div class="ref">来源：' + esc(a.prdRef) + '</div>' : '') +
       '</div>'
     );
