@@ -478,6 +478,24 @@ textarea.short { min-height: 56px; }
 }
 @keyframes pickSlide { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
 #pick-bar.on { display: flex; }
+#pick-bar .pick-text { flex: 1; min-width: 0; }
+/* 选元素控制放在这里：iframe 里的浮层会被 dialog 的 top layer 遮罩压住点不到 */
+#btn-pick-arm {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  font-size: 12px;
+  border-radius: 10px;
+}
+#btn-pick-arm.active-arm {
+  background: var(--pink);
+  border-color: var(--pink);
+  color: #fff;
+}
+#pick-bar.armed {
+  background: color-mix(in srgb, var(--pink) 14%, var(--surface));
+  color: var(--ink);
+}
+#pick-bar.armed .pick-live { animation-duration: .8s; }
 .pick-live {
   width: 8px; height: 8px;
   border-radius: 50%;

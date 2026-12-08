@@ -19,7 +19,6 @@
   var highlightEl = null;
   var picking = false;
   var armed = false;         // 准星是否已开启（picking 为真但 armed 为假时= 浏览模式）
-  var lastDlgOpen = false;   // 上一次是否检测到弹窗，用于把工具条重新提到 top layer
   var multiPick = false;
   var popoverEl = null;
 
@@ -639,19 +638,7 @@
         // 浮标一多就形成 MutationObserver → place → 改样式 → MO 的死循环，主线程饿死。
         mo.observe(document.body, { childList: true, subtree: true });
       } catch (e) { }
-      // 弹窗开合改的是 dialog 的 open 属性（节点没增删），上面的观察器看不见。
-      // 单独盯 open 属性：工具条在 top layer 的层级要跟着重排。attributeFilter 挡住
-      // style/class 就不会再次踩到上面那个死循环。
-      try {
-        var moOpen = new MutationObserver(function () {
-          if (!picking) return;
-          var dlgOpen = !!document.querySelector('dialog[open]');
-          if (dlgOpen !== lastDlgOpen) { lastDlgOpen = dlgOpen; raisePickbar(); }
-        });
-        moOpen.observe(document.documentElement, {
-          attributes: true, attributeFilter: ['open'], subtree: true
-        });
-      } catch (e) { }
+
     }
   }
   // 同一张卡片/同一区域里的批注合并成一枚浮标，而不是每个 DOM 元素各出一枚
@@ -727,13 +714,6 @@
       badges.push(b);
     });
     positionBadges();
-    // 切页面、重渲染可能把工具条连根拔掉，选元素过程中丢了就补回来
-    if (picking && !document.querySelector('.annokit-pickbar')) renderPickbar();
-    // 弹窗开了/关了：工具条被 dialog 的 top layer 压住，要重新提到最上
-    if (picking) {
-      var dlgOpen = !!document.querySelector('dialog[open]');
-      if (dlgOpen !== lastDlgOpen) { lastDlgOpen = dlgOpen; raisePickbar(); }
-    }
   }
   function onBadgeClick(b) {
     var ids = (b.getAttribute('data-ids') || '').split(',').filter(Boolean);
@@ -779,151 +759,16 @@
 
   // ---- 选择模式（仅 edit 模式） ----
   //
-  // 两段式：先进「浏览」，可以正常切下钻页、打开弹窗；找到位置后再点「开始选择元素」
-  // 才开准星。早先一点就开准星，进去之后所有点击都被吃掉，压根到不了下钻页和弹窗。
-  function pickbar() {
-    var bar = document.querySelector('.annokit-pickbar');
-    if (bar) return bar;
-    bar = document.createElement('div');
-    bar.className = 'annokit-pickbar';
-    // 原型弹窗走的是 dialog.showModal()，dialog 和它的 ::backdrop 都在浏览器
-    // 的 top layer 里，z-index 再大也压不过。工具条必须自己也进 top layer
-    // （Popover API），否则一开导入弹窗就被遮罩盖住，点都点不到。
-    if (typeof bar.showPopover === 'function') bar.setAttribute('popover', 'manual');
-    // 标题行兼拖拽手柄 + 收起按钮：弹窗一开，右下角这块正好压住要绑的地方，
-    // 挡着就点不到，所以必须能挪走、也能缩成一颗胶囊
-    bar.innerHTML =
-      '<div class="akp-head"><span class="akp-title">绑定元素</span>' +
-      '<button type="button" class="akp-fold" title="收起 / 展开">—</button></div>' +
-      '<div class="akp-body">' +
-      '<div class="akp-step"></div>' +
-      '<div class="akp-tip"></div>' +
-      '<div class="akp-acts"></div>' +
-      '</div>';
-    // 工具条自己不能当落点，也不许把点击转给原型。
-    // 注意用冒泡阶段：在捕获阶段 stopPropagation 会把自己内部按钮的 click 一起掐掉
-    bar.addEventListener('click', function (e) { e.stopPropagation(); });
-    bar.addEventListener('mousedown', function (e) { e.stopPropagation(); });
-    document.body.appendChild(bar);
-    restoreBarPos(bar);
-    makeBarDraggable(bar);
-    bar.querySelector('.akp-fold').addEventListener('click', function (e) {
-      e.preventDefault(); e.stopPropagation();
-      bar.classList.toggle('folded');
-      var f = bar.querySelector('.akp-fold');
-      f.textContent = bar.classList.contains('folded') ? '+' : '—';
-      f.title = bar.classList.contains('folded') ? '展开' : '收起';
-    });
-    raisePickbar();
-    return bar;
-  }
-
-  // 把工具条提到 top layer 最上面（弹窗后开的话会被压在下面）
-  function raisePickbar() {
-    var bar = document.querySelector('.annokit-pickbar');
-    if (!bar || typeof bar.showPopover !== 'function') return;
-    try {
-      if (bar.matches(':popover-open')) bar.hidePopover();
-      bar.showPopover();
-    } catch (e) { /* 老浏览器没有 popover，退回普通定位 */ }
-  }
-
-  // 工具条位置记忆：挪过一次就别每次都回到挡人的地方
-  var BAR_POS_KEY = 'annokit.pickbar.pos';
-  function saveBarPos(bar) {
-    try {
-      var r = bar.getBoundingClientRect();
-      localStorage.setItem(BAR_POS_KEY, JSON.stringify({
-        l: Math.round(r.left), t: Math.round(r.top)
-      }));
-    } catch (e) {}
-  }
-  function restoreBarPos(bar) {
-    var pos = null;
-    try { pos = JSON.parse(localStorage.getItem(BAR_POS_KEY) || 'null'); } catch (e) {}
-    if (pos && typeof pos.l === 'number' && typeof pos.t === 'number') {
-      bar.style.left = Math.max(4, Math.min(pos.l, window.innerWidth - 60)) + 'px';
-      bar.style.top = Math.max(4, Math.min(pos.t, window.innerHeight - 40)) + 'px';
-      bar.style.right = 'auto';
-      bar.style.bottom = 'auto';
-    }
-  }
-  function makeBarDraggable(bar) {
-    var head = bar.querySelector('.akp-head');
-    var dragging = false, ox = 0, oy = 0;
-    head.addEventListener('mousedown', function (e) {
-      if (e.target.closest('.akp-fold')) return;
-      dragging = true;
-      var r = bar.getBoundingClientRect();
-      ox = e.clientX - r.left; oy = e.clientY - r.top;
-      bar.style.left = r.left + 'px';
-      bar.style.top = r.top + 'px';
-      bar.style.right = 'auto';
-      bar.style.bottom = 'auto';
-      bar.classList.add('dragging');
-      e.preventDefault();
-    });
-    document.addEventListener('mousemove', function (e) {
-      if (!dragging) return;
-      var l = Math.max(0, Math.min(e.clientX - ox, window.innerWidth - bar.offsetWidth));
-      var t = Math.max(0, Math.min(e.clientY - oy, window.innerHeight - bar.offsetHeight));
-      bar.style.left = l + 'px';
-      bar.style.top = t + 'px';
-    }, true);
-    document.addEventListener('mouseup', function () {
-      if (!dragging) return;
-      dragging = false;
-      bar.classList.remove('dragging');
-      saveBarPos(bar);
-    }, true);
-  }
-
-  function renderPickbar() {
-    if (!picking) {
-      var old = document.querySelector('.annokit-pickbar');
-      if (old && old.parentNode) old.parentNode.removeChild(old);
-      return;
-    }
-    var bar = pickbar();
-    var step = bar.querySelector('.akp-step');
-    var tip = bar.querySelector('.akp-tip');
-    var acts = bar.querySelector('.akp-acts');
-    acts.innerHTML = '';
-    if (armed) {
-      bar.classList.add('armed');
-      step.textContent = '第 2 步 · 点选元素';
-      tip.textContent = '鼠标移到目标控件上，点一下即绑。挡着就拖标题挪开';
-      addPickBtn(acts, '返回浏览', function () { disarmPick(); });
-    } else {
-      bar.classList.remove('armed');
-      step.textContent = '第 1 步 · 先找位置';
-      tip.textContent = '切页面、开弹窗都随你；挡着就拖标题挪开，或点 — 收起';
-      addPickBtn(acts, '开始选择元素', function () { armPick(); }, true);
-    }
-    addPickBtn(acts, '取消', function () {
-      stopPick();
-      window.parent.postMessage({ type: 'anno:cancel' }, '*');
-    });
-  }
-
-  function addPickBtn(box, label, fn, primary) {
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'akp-btn' + (primary ? ' primary' : '');
-    b.textContent = label;
-    b.addEventListener('click', function (e) {
-      e.preventDefault(); e.stopPropagation(); fn();
-    });
-    box.appendChild(b);
-  }
-
+  // 两段式：先「浏览」（正常点页面、切下钻页、开弹窗），再「开始选择元素」开准星。
+  // 控制面板在管理端顶部提示条里，不在 iframe 内部——原型弹窗走 dialog.showModal()，
+  // 在浏览器 top layer 上，iframe 里任何浮层都会被它的遮罩压住，点都点不到。
   function startPick() {
     if (IS_VIEW) return;
     if (picking) stopPick();
     multiPick = false;
     picking = true;
-    armed = false;              // 进来先是浏览，不拦点击
-    renderPickbar();
+    armed = false;                 // 进来先浏览，不拦点击
+    window.parent.postMessage({ type: 'anno:pick-ready' }, '*');
     document.addEventListener('keydown', onPickKey, true);
   }
 
@@ -938,7 +783,6 @@
     }
     document.addEventListener('mousemove', onPickMove, true);
     document.addEventListener('click', onPickClick, true);
-    renderPickbar();
   }
 
   function disarmPick() {
@@ -948,7 +792,6 @@
     highlightEl = null;
     document.removeEventListener('mousemove', onPickMove, true);
     document.removeEventListener('click', onPickClick, true);
-    renderPickbar();
   }
 
   function startMultiPick() {
@@ -956,39 +799,37 @@
     if (picking) stopPick();
     multiPick = true;
     picking = true;
-    renderPickbar();
-    armPick();                  // 多选场景由徽章触发，直接开准星
-    multiPick = true;
+    armPick();
   }
+
   function stopPick() {
     picking = false;
-    armed = false;
     multiPick = false;
+    armed = false;
     document.body.style.cursor = '';
     if (highlightEl && highlightEl.parentNode) highlightEl.parentNode.removeChild(highlightEl);
     highlightEl = null;
     document.removeEventListener('mousemove', onPickMove, true);
     document.removeEventListener('click', onPickClick, true);
     document.removeEventListener('keydown', onPickKey, true);
-    renderPickbar();
   }
+
   function onPickMove(ev) {
     if (!picking || !armed || !highlightEl) return;
     var el = ev.target;
     if (!el || el.nodeType !== 1) return;
-    if (el.closest && el.closest('.annokit-pickbar')) { highlightEl.style.width = '0px'; return; }
+    if (el.closest && el.closest('.annokit-badge')) { highlightEl.style.width = '0px'; return; }
     var r = el.getBoundingClientRect();
     highlightEl.style.left = r.left + 'px';
     highlightEl.style.top = r.top + 'px';
     highlightEl.style.width = r.width + 'px';
     highlightEl.style.height = r.height + 'px';
   }
+
   function onPickClick(ev) {
     if (!picking || !armed) return;
     var el = ev.target;
-    // 工具条上的点击照常走按钮逻辑，别当落点
-    if (el && el.closest && el.closest('.annokit-pickbar')) return;
-    if (el && el.closest && el.closest('.annokit-badge')) return;
+    if (el && el.closest && el.closest('.annokit-badge')) return;  // 浮标不是落点
     ev.preventDefault();
     ev.stopPropagation();
     if (!el || el.nodeType !== 1) return;
@@ -1011,11 +852,18 @@
     }, '*');
     stopPick();
   }
+
+  // 弹窗里的点击也要能捕获：document 捕获阶段能收到 dialog 内的事件，
+  // 但点到 ::backdrop（遮罩本身）时目标就是 dialog，提示一下别当落点。
   function onPickKey(ev) {
     if (ev.key !== 'Escape') return;
-    if (armed) { disarmPick(); return; }   // 先退回浏览，再按一次才退出
+    if (armed) {
+      disarmPick();
+      window.parent.postMessage({ type: 'anno:disarm' }, '*');
+      return;
+    }
     stopPick();
-    window.parent.postMessage({ type: multiPick ? 'anno:multipick-end' : 'anno:cancel' }, '*');
+    window.parent.postMessage({ type: 'anno:cancel' }, '*');
   }
 
   // ---- 消息处理（edit 模式） ----
@@ -1027,6 +875,8 @@
       renderBadges();
     }
     if (d.type === 'anno:pick') startPick();
+    if (d.type === 'anno:arm') armPick();
+    if (d.type === 'anno:disarm') disarmPick();
     if (d.type === 'anno:multipick') startMultiPick();
     if (d.type === 'anno:multipick-end') stopPick();
     if (d.type === 'anno:cancel') stopPick();

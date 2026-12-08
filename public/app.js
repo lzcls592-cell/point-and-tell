@@ -19,6 +19,7 @@ let currentFilter = '';
 let pageMap = {};
 let listSeg = 'elem';
 let pendingBindIds = [];   // 改绑目标：单条或整组，可能多个 id
+let pickArmed = false;     // 准星是否已开（false = 浏览态，可以随便点页面）
 let pickOn = false;
 
 let currentModel = 'flash';
@@ -897,11 +898,7 @@ function startBindMany(ids) {
   setPicking(true);
   // 关键：必须通知 iframe 进入拾取模式，只改父页面状态是点不中的
   postToFrame({ type: 'anno:pick' });
-  const txt = $('pick-bar').querySelector('.pick-text');
-  if (txt) {
-    const label = list.length > 1 ? ('这 ' + list.length + ' 条批注') : ('「' + (a.title || '这条批注') + '」');
-    txt.textContent = '把 ' + label + ' 绑到元素：先切页面或打开弹窗，再点右下角「开始选择元素」';
-  }
+  renderPickBar();   // 文案由 renderPickBar 依据 pendingBindIds 生成
 }
 
 // 一次改绑多条（聚合弹窗里整组改绑）
@@ -1367,6 +1364,9 @@ window.addEventListener('message', (ev) => {
     $('ann-title').value = d.text || '';
   } else if (d.type === 'anno:cancel') {
     setPicking(false);
+  } else if (d.type === 'anno:disarm') {
+    pickArmed = false;
+    renderPickBar();
   } else if (d.type === 'anno:open-group') {
     openGroup(d.gno, d.ids || []);
   } else if (d.type === 'anno:open') {
@@ -1407,18 +1407,47 @@ $('proto-file').onchange = async (e) => {
 /* ---------- 点选元素：进入后随时可取消 ---------- */
 function setPicking(on) {
   pickOn = on;
+  pickArmed = false;
   const btn = $('btn-add-anno');
   btn.classList.toggle('primary', !on);
   btn.classList.toggle('ghost', on);
   btn.textContent = on ? '取消添加' : '＋ 添加批注';
   $('pick-bar').classList.toggle('on', on);
+  renderPickBar();
+}
+
+// 选元素的控制面板放在 iframe 外面：原型的弹窗走 dialog.showModal()，
+// 在浏览器 top layer 上，iframe 内部任何浮层都会被它的遮罩压住点不到。
+function renderPickBar() {
+  const arm = $('btn-pick-arm');
+  if (!arm) return;
+  arm.style.display = pickOn ? '' : 'none';
+  arm.textContent = pickArmed ? '返回浏览' : '开始选择元素';
+  arm.classList.toggle('active-arm', pickArmed);
+  $('pick-bar').classList.toggle('armed', pickArmed);
+  const txt = $('pick-bar').querySelector('.pick-text');
+  if (txt) {
+    let prefix = '';
+    if (pendingBindIds.length) {
+      const one = annotations.find((x) => x.id === pendingBindIds[0]) || {};
+      prefix = (pendingBindIds.length > 1
+        ? '把这 ' + pendingBindIds.length + ' 条'
+        : '把「' + (one.title || '这条批注') + '」') + ' 绑到元素 · ';
+    }
+    txt.textContent = prefix + (pickArmed
+      ? '准星已开：点原型上任意元素完成绑定，弹窗里的元素也能点（Esc 退回浏览）'
+      : '先切页面或开弹窗，找到位置后点「开始选择元素」');
+  }
+}
+
+function toggleArm() {
+  if (!pickOn) return;
+  pickArmed = !pickArmed;
+  postToFrame({ type: pickArmed ? 'anno:arm' : 'anno:disarm' });
+  renderPickBar();
 }
 function cancelPick() {
-  if (pendingBindIds.length) {
-    pendingBindIds = [];
-    const txt = $('pick-bar').querySelector('.pick-text');
-    if (txt) txt.textContent = '在原型上点选要批注的元素';
-  }
+  if (pendingBindIds.length) pendingBindIds = [];
   if (!pickOn) return;
   setPicking(false);
   postToFrame({ type: 'anno:cancel' });
@@ -1432,9 +1461,14 @@ $('btn-add-anno').onclick = () => {
   postToFrame({ type: 'anno:pick' });
   setPicking(true);
 };
+const armBtn = $('btn-pick-arm');
+if (armBtn) armBtn.onclick = toggleArm;
 $('btn-pick-cancel').onclick = cancelPick;
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && pickOn) cancelPick();
+  if (e.key !== 'Escape' || !pickOn) return;
+  // 两段式：准星开着先退回浏览，没开才真取消
+  if (pickArmed) toggleArm();
+  else cancelPick();
 });
 $('btn-refresh').onclick = () => loadProtoFrame();
 
