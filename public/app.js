@@ -1424,6 +1424,24 @@ document.addEventListener('keydown', (e) => {
 });
 $('btn-refresh').onclick = () => loadProtoFrame();
 
+// 本地改完批注 → 推到云端，同事刷新分享页即见最新
+$('btn-sync').onclick = async () => {
+  if (!currentId) { alert('先选一个项目'); return; }
+  if (!confirm('把当前项目的批注同步到云端？云端现有批注会被本地这份覆盖。')) return;
+  const btn = $('btn-sync'); const old = btn.textContent;
+  btn.textContent = '同步中…'; btn.disabled = true;
+  try {
+    const r = await api('/api/projects/' + currentId + '/push-cloud', { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || '同步失败');
+    alert('已同步 ' + d.count + ' 条批注到云端。同事刷新分享页即可看到最新。');
+  } catch (e) {
+    alert('同步失败：' + e.message);
+  } finally {
+    btn.textContent = old; btn.disabled = false;
+  }
+};
+
 // 分享：生成一个只读在线地址，同事打开即看，刷新即拿最新批注
 $('btn-share').onclick = async () => {
   if (!currentId) { alert('先选一个项目'); return; }

@@ -17,6 +17,19 @@ const PROJECTS_DIR = path.join(DATA_DIR, 'projects');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const PORT = parseInt(process.env.PORT || '8787', 10);
 
+// 云端同步配置（.env 里，不上云）：本地改完批注，点「同步到云端」推过去
+let CLOUD_BASE = '', CLOUD_CODE = '';
+try {
+  const envText = fs.readFileSync(path.join(__dirname, '.env'), 'utf8');
+  const env = {};
+  envText.split(/\r?\n/).forEach(function (line) {
+    const m = String(line).match(/^\s*([\w-]+)\s*=\s*(.*?)\s*$/);
+    if (m) env[m[1]] = m[2];
+  });
+  CLOUD_BASE = env.ANNO_CLOUD_BASE || '';
+  CLOUD_CODE = env.ANNO_CLOUD_CODE || '';
+} catch (e) {}
+
 // ---- .env 解析（手写，保持零 npm 依赖） ----
 function loadEnv() {
   const env = {};
@@ -1731,8 +1744,32 @@ async function handleApi(req, res, pathname, query) {
     writeJson(path.join(projectDir(id), 'annotations.json'), body.annotations);
     const meta = projectMeta(id);
     meta.updatedAt = Date.now();
+    if (body.shareToken) meta.shareToken = body.shareToken;
     saveMeta(id, meta);
     return sendJson(res, 200, { ok: true });
+  }
+
+  // 把本地当前项目的批注整体推到云端（本地编辑 → 云端分享页刷新即最新）
+  if (pathname === '/api/projects/' + id + '/push-cloud' && req.method === 'POST') {
+    if (!CLOUD_BASE) return sendJson(res, 400, { error: '尚未配置云端地址（.env 里加 ANNO_CLOUD_BASE / ANNO_CLOUD_CODE）' });
+    const annos = loadAnnotations(id);
+    const meta = projectMeta(id);
+    // 顺带把分享 token 也带上，云端链接保持一致
+    const payload = JSON.stringify({ annotations: annos, shareToken: meta && meta.shareToken || '' });
+    const url = CLOUD_BASE.replace(/\/$/, '') + '/api/projects/' + id + '/annotations' +
+      '?sharecode=' + encodeURIComponent(CLOUD_CODE);
+    try {
+      const rr = await fetch(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload
+      });
+      const txt = await rr.text();
+      if (!rr.ok) return sendJson(res, 502, { error: '云端返回 ' + rr.status + '：' + txt.slice(0, 200) });
+      return sendJson(res, 200, { ok: true, count: annos.length });
+    } catch (e) {
+      return sendJson(res, 502, { error: '连不上云端：' + e.message });
+    }
   }
 
   // 在线分享：生成（或复用）一个分享 token
