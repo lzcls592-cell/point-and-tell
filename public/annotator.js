@@ -121,8 +121,21 @@
   function locateOne(sel) {
     try { return document.querySelector(sel); } catch (e) { return null; }
   }
+  // 选择器特异性评分：越具体分越高。泛选择器（#main h1）会同时命中多个页面的标题，
+  // 必须排在精确路径后面，否则不同批注全挤到同一个元素上。
+  function selectorScore(s) {
+    var x = String(s || '');
+    var score = 0;
+    score += (x.match(/#[\w-]+/g) || []).length * 8;
+    score += (x.match(/\[[^\]]+\]/g) || []).length * 6;
+    score += (x.match(/[.:][\w-]+/g) || []).length * 3;
+    score += (x.match(/>/g) || []).length * 2;
+    score += Math.min(6, (x.match(/ /g) || []).length);
+    return score;
+  }
   function locate(a) {
-    var list = (a.selectors && a.selectors.length) ? a.selectors : [a.selector];
+    var list = (a.selectors && a.selectors.length) ? a.selectors.slice() : [a.selector];
+    list.sort(function (x, y) { return selectorScore(y) - selectorScore(x); });
     for (var i = 0; i < list.length; i++) {
       var el = locateOne(list[i]);
       if (el) return el;

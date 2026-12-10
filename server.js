@@ -568,7 +568,17 @@ function pageMatch(a){
   var parts=ap.split(/[\\/·]/).map(function(x){return x.trim()}).filter(Boolean);
   return parts.some(function(p){return p.indexOf(cur)>=0||cur.indexOf(p)>=0});
 }
-function locate(el){var sels=(el.selectors&&el.selectors.length)?el.selectors:[el.selector];
+function selScore(x){var q=String(x||''),n=0;
+  n+=(q.match(/#[A-Za-z0-9_-]+/g)||[]).length*8;
+  n+=(q.match(/\[[^\]]+\]/g)||[]).length*6;
+  n+=(q.match(/[.:][A-Za-z0-9_-]+/g)||[]).length*3;
+  n+=(q.match(/>/g)||[]).length*2;
+  n+=Math.min(6,(q.match(/ /g)||[]).length);
+  return n;}
+function locate(el){
+  var sels=(el.selectors&&el.selectors.length)?el.selectors.slice():[el.selector];
+  // 精确路径优先，泛选择器（#main h1）殿后，避免不同页面标题共用同一浮标
+  sels.sort(function(a,b){return selScore(b)-selScore(a)});
   for(var i=0;i<sels.length;i++){try{var e=document.querySelector(sels[i]);if(e)return e}catch(err){}}return null;}
 function visBox(el){
   var r=el.getBoundingClientRect();
