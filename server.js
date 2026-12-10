@@ -523,12 +523,15 @@ const BADGE_CSS = `
 .md-body table.md-table tbody tr:last-child td{border-bottom:0}
 .md-body table.md-table th:first-child,.md-body table.md-table td:first-child{min-width:70px}
 .gd-rule{overflow-x:auto}
-.annokit-badge{position:absolute;z-index:2147483000;min-width:22px;height:22px;padding:0 6px;border-radius:11px;
-background:#F8C73F;color:#1A1815;font:800 12px/22px "JetBrains Mono",ui-monospace,"Heiti SC",sans-serif;
-font-variant-numeric:tabular-nums;text-align:center;cursor:pointer;
-box-shadow:0 0 0 2px #fff,0 2px 8px rgba(60,35,20,.22);user-select:none;
-transition:transform .22s cubic-bezier(.34,1.4,.64,1),box-shadow .22s ease;box-sizing:border-box}
-.annokit-badge.pill{font-size:11px;padding:0 8px;font-weight:800;letter-spacing:.2px}
+/* 与管理端 public/annotator.css 逐项一致：定位方式、尺寸、字号任何一项不同，
+   浮标的落点就会和管理端编辑时看到的位置错开。改这里必须同步改那边。 */
+.annokit-badge{position:fixed;z-index:2147483000;width:auto;min-width:22px;height:22px;padding:0 5px;
+border-radius:11px;background:#F8C73F;color:#1A1815;
+font:500 11px/22px ui-monospace,"Heiti SC","PingFang SC",-apple-system,sans-serif;
+font-variant-numeric:tabular-nums;letter-spacing:0;text-align:center;white-space:nowrap;cursor:pointer;
+box-shadow:0 0 0 2px #fff,0 1px 4px rgba(60,35,20,.22);user-select:none;box-sizing:border-box}
+.annokit-badge.pill{font-size:10px;letter-spacing:.2px;padding:0 7px}
+.annokit-badge:hover{transform:scale(1.22);z-index:2147483001}
 .annokit-badge:hover{transform:scale(1.22) translateY(-2px);z-index:2147483001;
   box-shadow:0 0 0 2px #fff,0 6px 18px rgba(60,35,20,.3)}
 .annokit-badge.active{background:#8B7FD4;color:#fff;outline:2px solid #fff;outline-offset:2px;
@@ -740,10 +743,9 @@ function render(){
   merged.forEach(function(g){
     var d=document.createElement('div');
     d.className='annokit-badge'+(g.count>1?' pill':'');
-    // 一枚浮标可能压着两个控件组的批注（浮标按位置聚簇，右侧按控件分组）。
-    // 只显示第一个组号会让人拿着编号去右边找不到，所以把簇里所有组号都报出来。
-    var label=compactGnos(g.gnos&&g.gnos.length?g.gnos:[g.gno]);
-    d.textContent=label;
+    // 文字必须和管理端一模一样：管理端显示 gno，多条时 gno·count。
+    // 用组合号（33-35）会变宽，浮标整体左移，落点就和管理端对不上。
+    d.textContent = g.count>1 ? (g.gno+'·'+g.count) : g.gno;
     d.title=(g.page?('['+g.page+'] '):'')+
       (g.gnos&&g.gnos.length>1?('含 '+g.gnos.join('、')+' 组 · '):'')+
       (g.count>1?(g.count+' 条规则 · '+(g.title||'')):(g.title||g.gno));
