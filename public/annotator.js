@@ -2,6 +2,7 @@
   'use strict';
 
   var IS_VIEW = !!window.__ANNO_VIEW__;
+  var scanning = false;   // 多页扫描期间暂停浮标渲染：开关弹窗会触发大量重建，拖垮扫描
   var ANNO_TYPES = {
     field: { label: '字段规则', color: '#E86A80' },
     interaction: { label: '交互行为', color: '#8B7FD4' },
@@ -550,6 +551,7 @@
     return cs.display === 'none' || cs.visibility === 'hidden';
   }
   function positionBadges() {
+    if (scanning) return;
     if (rafPending) return;
     rafPending = true;
     requestAnimationFrame(function () { rafPending = false; doPosition(); });
@@ -618,7 +620,7 @@
     if (!warmRaf) warmRaf = requestAnimationFrame(warmLoop);
   }
   function watchTick() {
-    if (document.hidden || !badges.length) return;
+    if (scanning || document.hidden || !badges.length) return;
     // 弹窗内部切 tab / 重渲染会把挂在 dialog 里的浮标 DOM 一起删掉。
     // 浮标自己都掉线了，光重排没用，得重建。
     for (var j = 0; j < badges.length; j++) {
@@ -704,6 +706,7 @@
   }
 
   function renderBadges() {
+    if (scanning) return;
     clearBadges();
     buildIdMap();
     var list = annotations.filter(function (a) { return a.level !== 'global' && a.selector && pageMatch(a); });
@@ -921,9 +924,15 @@
       window.parent.postMessage({ type: 'anno:scanned', elements: scanElements('') }, '*');
     }
     if (d.type === 'anno:scan-all') {
+      scanning = true;
+      positionBadges();
       scanAllPages().then(function (elements) {
+        scanning = false;
+        renderBadges();   // 扫描改动了 hash/弹窗状态，回来后重建浮标
         window.parent.postMessage({ type: 'anno:scanned-all', elements: elements }, '*');
       })['catch'](function (e) {
+        scanning = false;
+        renderBadges();
         window.parent.postMessage({ type: 'anno:scanned-all', elements: [], error: String(e && e.message || e) }, '*');
       });
     }

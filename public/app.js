@@ -1164,9 +1164,11 @@ function genScanElements() {
   return new Promise((resolve, reject) => {
     let retry = 0;
     let timer = null;
+    let tick = null;
+    const clear = () => { clearTimeout(timer); clearInterval(tick); timer = null; tick = null; };
     const attempt = () => {
       genScanResolver = (elements) => {
-        clearTimeout(timer);
+        clear();
         if (elements.length < 5 && retry < 1) {
           retry++;
           genStatus('元素偏少，等待原型渲染后重试扫描…', true);
@@ -1177,12 +1179,21 @@ function genScanElements() {
         resolve(elements);
       };
       postToFrame({ type: 'anno:scan-all' });
+      // 多页扫描：7 个页面 × 每页几十个弹窗/下钻触发，还有阶段探索，
+      // 30 秒根本不够。放宽到 4 分钟，期间显示进度避免看起来卡死。
+      const started = Date.now();
+      tick = setInterval(() => {
+        if (!genScanResolver) return;
+        const sec = Math.round((Date.now() - started) / 1000);
+        genStatus('正在扫描原型页面与弹窗… ' + sec + 's（多页扫描较慢，请稍候）');
+      }, 5000);
       timer = setTimeout(() => {
+        clear();
         if (genScanResolver) {
           genScanResolver = null;
           reject(new Error('扫描超时：原型未就绪，请点原型页「刷新原型」'));
         }
-      }, 30000);
+      }, 240000);
     };
     switchTab('proto');
     setTimeout(attempt, 1500);
