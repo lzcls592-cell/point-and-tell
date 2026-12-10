@@ -627,10 +627,11 @@ function place(){
   var placed=[];
   var vw=document.documentElement.clientWidth||window.innerWidth;
   var vh=document.documentElement.clientHeight||window.innerHeight;
-  var sx=window.scrollX||0,sy=window.scrollY||0;
   badges.forEach(function(b){b.dom.style.pointerEvents='none';});
-  badges.forEach(function(b){var el=b.el;
-    if(!el||!el.isConnected){hideB(b);return;}
+  badges.forEach(function(b){
+    var el=b.el&&b.el.isConnected?b.el:locate(b.anno);
+    if(!el){hideB(b);return;}
+    b.el=el;
     if(!pageMatch(b.anno)){hideB(b);return;}
     var cs=getComputedStyle(el);
     if(cs.display==='none'||cs.visibility==='hidden'){hideB(b);return;}
@@ -655,8 +656,8 @@ function place(){
     while(tries<3&&placed.some(function(p){return Math.abs(p.x-x)<w*0.7&&Math.abs(p.y-y)<20;})){y+=h+2;tries++;}
     if(y>vh-h){hideB(b);return;}
     placed.push({x:x,y:y});
-    b.dom.style.left=(x+sx)+'px';
-    b.dom.style.top=(y+sy)+'px';});
+    b.dom.style.left=x+'px';
+    b.dom.style.top=y+'px';});
   badges.forEach(function(b){b.dom.style.pointerEvents='';});
 }
 var _warmUntil=0,_warmRaf=0;
@@ -691,8 +692,12 @@ function watchTick(){
   }
   if(!badges.length)return;
   for(var i=0;i<badges.length;i++){var b=badges[i];
-    if(!b.el||!b.el.isConnected)continue;
-    var r=b.el.getBoundingClientRect(),p=b._r;
+    // 元素可能被原型重渲染换掉，必须重新定位，不能只看缓存的 b.el：
+    // 缓存失效时若直接 continue，位移检测就永远不触发，浮标会定在原地
+    var el=b.el&&b.el.isConnected?b.el:locate(b.anno);
+    if(!el)continue;
+    b.el=el;
+    var r=el.getBoundingClientRect(),p=b._r;
     if(!p||Math.abs(p.left-r.left)>0.5||Math.abs(p.top-r.top)>0.5||Math.abs(p.width-r.width)>0.5||Math.abs(p.height-r.height)>0.5){place();warm(700);return;}}
 }
 function startTrack(){
