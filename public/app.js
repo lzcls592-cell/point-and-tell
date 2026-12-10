@@ -1346,6 +1346,16 @@ window.addEventListener('message', (ev) => {
     $('ann-title').value = d.text || '';
   } else if (d.type === 'anno:cancel') {
     setPicking(false);
+  } else if (d.type === 'anno:verify-result') {
+    const miss = d.missing || [];
+    if (miss.length) {
+      $('proto-hint').textContent = '原型已加载 · ' + miss.length + ' 条批注落点需检查';
+      alert('原型已更新，批注全部保留。\n但有 ' + miss.length + ' 条批注在新原型里找不到对应元素：\n' +
+        miss.slice(0, 8).join('\n') + (miss.length > 8 ? '\n…' : '') +
+        '\n\n这些浮标可能不显示，去「批注清单」用「改绑」重新指一下即可。');
+    } else {
+      $('proto-hint').textContent = '原型已加载 · 批注落点全部正常';
+    }
   } else if (d.type === 'anno:disarm') {
     pickArmed = false;
     renderPickBar();
@@ -1381,9 +1391,16 @@ $('proto-file').onchange = async (e) => {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ content, filename: f.name })
   });
-  $('proto-hint').textContent = '原型已加载';
+  $('proto-hint').textContent = '原型已加载，正在核对批注落点…';
   await loadProtoFrame();
   e.target.value = '';
+  // 上传只覆盖原型文件，批注数据不动。但原型 DOM 变了可能让选择器失效，
+  // 等 iframe 就绪后核对一次，把失效数量明确告诉用户。
+  setTimeout(() => {
+    try {
+      frame.contentWindow.postMessage({ type: 'anno:verify' }, '*');
+    } catch (err) {}
+  }, 1500);
 };
 
 /* ---------- 点选元素：进入后随时可取消 ---------- */

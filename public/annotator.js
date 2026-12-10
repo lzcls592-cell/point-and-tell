@@ -994,6 +994,15 @@
       var el = a && locate(a);
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
+    if (d.type === 'anno:verify') {
+      // 上传新原型后核对：当前批注里有多少条在新 DOM 里找不到落点
+      var missing = [];
+      (annotations || []).forEach(function (a) {
+        if (a.level === 'global' || !a.selector) return;
+        if (!locate(a)) missing.push(a.title || a.id);
+      });
+      window.parent.postMessage({ type: 'anno:verify-result', missing: missing, total: (annotations || []).length }, '*');
+    }
     if (d.type === 'anno:scan') {
       window.parent.postMessage({ type: 'anno:scanned', elements: scanElements('') }, '*');
     }
