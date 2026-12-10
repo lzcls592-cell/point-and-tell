@@ -706,7 +706,10 @@ function render(){
       hlGno(first);
       try{parent.postMessage({type:'anno:gselect',gno:first},'*');}catch(e){}
     };
-    document.body.appendChild(d);badges.push({el:g.el,dom:d,gno:g.gno,gnos:g.gnos,nos:g.nos,anno:g.anno});
+    // 弹窗里的浮标挂进 dialog，跟着它进 top layer；挂 body 会被 dialog 遮罩盖住
+    var host=g.el&&g.el.closest?g.el.closest('dialog'):null;
+    (host||document.body).appendChild(d);
+    badges.push({el:g.el,dom:d,gno:g.gno,gnos:g.gnos,nos:g.nos,anno:g.anno});
   });
   place();
 }
@@ -730,6 +733,8 @@ function hl(no){
 }
 function notifyPage(){parent.postMessage({type:'anno:page',hash:location.hash||'#ideas',page:currentPage()},'*');setTimeout(place,120);}
 window.addEventListener('hashchange',function(){notifyPage();render();setTimeout(place,80);});
+if(window.MutationObserver){try{var dmo=new MutationObserver(function(){setTimeout(place,60)});
+  dmo.observe(document.documentElement,{attributes:true,attributeFilter:['open'],subtree:true});}catch(e){}}
 window.addEventListener('message',function(ev){var d=ev.data;if(!d)return;
   if(d.type==='anno:hl'){if(d.gno)hlGno(d.gno);else if(d.no)hl(d.no);}
   if(d.type==='anno:page-init')notifyPage();

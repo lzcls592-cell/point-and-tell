@@ -531,6 +531,15 @@
     return hit / total;
   }
   function hideBadge(b) { b.style.display = 'none'; }
+  // 弹窗里的批注：浮标必须挂在 dialog 内部，才能跟着它进浏览器 top layer。
+  // 挂在 body 上无论 z-index 多大，都会被 dialog.showModal() 的遮罩盖住。
+  function badgeHost(el) {
+    if (el && el.closest) {
+      var d = el.closest('dialog');
+      if (d) return d;
+    }
+    return document.body;
+  }
   function pointOwned(el, x, y) {
     if (!document.elementFromPoint) return true;
     return ownHit(el, document.elementFromPoint(x, y));
@@ -638,7 +647,16 @@
         // 浮标一多就形成 MutationObserver → place → 改样式 → MO 的死循环，主线程饿死。
         mo.observe(document.body, { childList: true, subtree: true });
       } catch (e) { }
-
+      // 弹窗开合改的是 open 属性（节点没增删），上面的观察器看不见。
+      // 只盯 open，不碰 style/class，避免踩到上面的死循环。
+      try {
+        var dialogMo = new MutationObserver(function () {
+          positionBadges(); warm(500);
+        });
+        dialogMo.observe(document.documentElement, {
+          attributes: true, attributeFilter: ['open'], subtree: true
+        });
+      } catch (e) { }
     }
   }
   // 同一张卡片/同一区域里的批注合并成一枚浮标，而不是每个 DOM 元素各出一枚
@@ -710,7 +728,7 @@
         ev.preventDefault();
         onBadgeClick(b);
       });
-      document.body.appendChild(b);
+      badgeHost(g.el).appendChild(b);
       badges.push(b);
     });
     positionBadges();
