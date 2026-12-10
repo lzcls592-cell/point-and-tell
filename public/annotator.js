@@ -703,10 +703,22 @@
     }
     return el;
   }
+  // 页面识别必须用完整映射，不能只用 PAGES（那是扫描清单，只有 7 页）。
+  // 缺页时返回空，pageMatch 会放行全部批注 → 别的页的浮标全冒出来。
+  var PAGE_NAMES = {
+    '#ideas': '创作中心/模版广场', '#ideas/mine': '我的模版', '#ideas/burst': '爆款模版',
+    '#create': '新建创作', '#reuse': '新建创作（做同款）', '#hook': '新建创作（只用开场）',
+    '#history': '创作记录', '#tools': '工具库', '#effects': '美摄特效配置', '#plaza': '模版广场',
+    '#imports': '导入记录', '#result': '成片结果', '#edit': '编辑成片', '#pack': '视频包装', '#busy': '生成中'
+  };
   function currentPageName() {
     var h = location.hash || '#ideas';
-    for (var i = 0; i < PAGES.length; i++) {
-      if (h === PAGES[i].hash || h.indexOf(PAGES[i].hash + '/') === 0) return PAGES[i].name;
+    if (PAGE_NAMES[h]) return PAGE_NAMES[h];
+    var i = h.indexOf('/');
+    if (i > 0 && PAGE_NAMES[h.slice(0, i)]) return PAGE_NAMES[h.slice(0, i)];
+    // 再退回扫描清单，兼容带后缀的 hash
+    for (var k = 0; k < PAGES.length; k++) {
+      if (h === PAGES[k].hash || h.indexOf(PAGES[k].hash + '/') === 0) return PAGES[k].name;
     }
     return '';
   }
