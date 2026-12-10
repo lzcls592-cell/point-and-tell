@@ -659,10 +659,34 @@ function place(){
 var _warmUntil=0,_warmRaf=0;
 function _warmLoop(){_warmRaf=0;if(Date.now()>_warmUntil)return;place();_warmRaf=requestAnimationFrame(_warmLoop);}
 function warm(ms){_warmUntil=Math.max(_warmUntil,Date.now()+(ms||600));if(!_warmRaf)_warmRaf=requestAnimationFrame(_warmLoop);}
+var _lastPage='',_reconN=0,_rebuildAt=0;
+// 对账兜底：当前页有落点的批注缺浮标就重建。事件驱动覆盖不了所有切页方式
+function reconcile(){
+  var cur=currentPage();
+  if(cur!==_lastPage){_lastPage=cur;return true;}
+  var list=(DATA.numbered||[]).filter(function(a){return a.level!=='global'&&a.selector&&pageMatch(a)});
+  for(var i=0;i<list.length;i++){
+    var a=list[i],el=locate(a);
+    if(!el)continue;
+    var r=el.getBoundingClientRect();
+    if(r.width<1||r.height<1)continue;
+    var covered=false;
+    for(var j=0;j<badges.length;j++){
+      var nos=badges[j].nos||[];
+      if(nos.indexOf(a._no)>=0){covered=true;break;}
+    }
+    if(!covered)return true;
+  }
+  return false;
+}
 function watchTick(){
-  if(document.hidden||!badges.length)return;
+  if(document.hidden)return;
   // 弹窗内切 tab 会重建 DOM，挂在 dialog 里的浮标被删；浮标掉线就重建
   for(var j=0;j<badges.length;j++){if(!badges[j].dom.isConnected){render();return;}}
+  if((++_reconN%3)===0&&reconcile()&&Date.now()-_rebuildAt>800){
+    _rebuildAt=Date.now();render();return;
+  }
+  if(!badges.length)return;
   for(var i=0;i<badges.length;i++){var b=badges[i];
     if(!b.el||!b.el.isConnected)continue;
     var r=b.el.getBoundingClientRect(),p=b._r;

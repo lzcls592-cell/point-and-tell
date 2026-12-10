@@ -632,13 +632,49 @@
     warmUntil = Math.max(warmUntil, Date.now() + (ms || 600));
     if (!warmRaf) warmRaf = requestAnimationFrame(warmLoop);
   }
+  var lastPageName = '';
+  var reconCounter = 0;
+  var lastRebuildAt = 0;   // 重建节流：对账反复要求重建时别把主线程打死
+  // 对账：当前页有落点的批注，是否每条都有浮标 DOM？
+  // 事件驱动（hashchange / 弹窗 open / 浮标掉线）覆盖不了所有切页方式：
+  // SPA 同页 tab、异步渲染、hash 不变的重渲染都不会触发那些事件，
+  // 结果就是「加了批注切回来就没了」。对账兜底，缺一条就整批重建。
+  function reconcileNeeded() {
+    var cur = currentPageName();
+    if (cur !== lastPageName) { lastPageName = cur; return true; }
+    var list = annotations.filter(function (a) {
+      return a.level !== 'global' && a.selector && pageMatch(a);
+    });
+    for (var i = 0; i < list.length; i++) {
+      var a = list[i];
+      var el = locate(a);
+      if (!el) continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;   // 当前页看不见，不算缺
+      var covered = false;
+      for (var j = 0; j < badges.length; j++) {
+        var ids = (badges[j].getAttribute('data-ids') || '').split(',');
+        if (ids.indexOf(a.id) >= 0) { covered = true; break; }
+      }
+      if (!covered) return true;   // 有落点却没浮标 → 重建
+    }
+    return false;
+  }
+
   function watchTick() {
-    if (scanning || document.hidden || !badges.length) return;
+    if (scanning || document.hidden) return;
     // 弹窗内部切 tab / 重渲染会把挂在 dialog 里的浮标 DOM 一起删掉。
     // 浮标自己都掉线了，光重排没用，得重建。
     for (var j = 0; j < badges.length; j++) {
       if (!badges[j].isConnected) { renderBadges(); return; }
     }
+    // 每 3 轮（~450ms）对账一次，避免每轮都遍历全部批注
+    if ((++reconCounter % 3) === 0 && reconcileNeeded() && Date.now() - lastRebuildAt > 800) {
+      lastRebuildAt = Date.now();
+      renderBadges();
+      return;
+    }
+    if (!badges.length) return;
     for (var i = 0; i < badges.length; i++) {
       var b = badges[i];
       var el = badgeEl(b);
