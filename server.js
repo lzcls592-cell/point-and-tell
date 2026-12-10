@@ -486,7 +486,7 @@ function buildAnnotatedHtml(id) {
     '<style>' + fontFace + REVIEW_SHELL_CSS + '<\/style></head><body>' +
     '<div id="shell">' +
       '<div id="global-dock"><button id="gd-toggle" type="button">全局批注 <span class="gd-n">' + globalAnnos.length + '</span> 条</button><div id="gd-body"></div></div>' +
-      '<div id="left"><div class="pane-label">原型（可交互）· 点编号看规则</div>' +
+      '<div id="left">' +
         '<iframe id="proto" title="原型" srcdoc="' + srcdoc + '"><\/iframe></div>' +
       '<div id="right">' +
         '<div class="rv-head"><img class="rv-logo" src="data:image/png;base64,' + logoBase64 + '" alt="指指点点">' +
@@ -835,9 +835,6 @@ html,body{margin:0;padding:0;height:100%;
   -webkit-font-smoothing:antialiased}
 #shell{display:flex;height:100vh;overflow:hidden}
 #left{flex:1;min-width:0;position:relative;background:#F3E6F7}
-#left .pane-label{position:absolute;top:0;left:0;right:0;z-index:5;padding:10px 18px;
-  background:rgba(255,255,255,.9);backdrop-filter:blur(4px);font-size:12px;font-weight:800;
-  color:#8B7FD4;letter-spacing:.5px;box-shadow:0 2px 12px rgba(80,50,90,.06)}
 #proto{width:100%;height:100%;border:0;background:#fff;margin-top:0}
 #right{width:400px;flex-shrink:0;background:#F3E6F7;display:flex;flex-direction:column;overflow:hidden;
   background:linear-gradient(160deg,#F3E6F7 0%,#F3E6F7 74%,#FCE9D6 74%,#FCE9D6 100%)}
