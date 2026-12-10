@@ -492,7 +492,10 @@ function openSingle(a) {
   $('btn-anno-add-here').style.display = 'none';
   // 只在编辑既有批注时给改绑入口：新加的还没落库，改绑会 404
   const rb = $('btn-anno-rebind');
-  if (rb) rb.style.display = a && a.selector !== undefined ? '' : 'none';
+  if (rb) {
+    rb.style.display = a && a.selector !== undefined ? '' : 'none';
+    rb.textContent = '改绑此条';
+  }
   if (!a) {
     currentType = 'field';
     $('modal-title').textContent = '添加批注';
@@ -529,7 +532,11 @@ function openGroup(gno, ids, focusId) {
   $('btn-anno-del').style.display = '';
   $('btn-anno-add-here').style.display = '';
   const rbG = $('btn-anno-rebind');
-  if (rbG) rbG.style.display = '';
+  if (rbG) {
+    rbG.style.display = '';
+    const curNo = annoNo(groupCtx.cur);
+    rbG.textContent = '改绑 ' + (curNo || '此条');
+  }
   fillEditor(currentAnno());
   renderGroupList();
   updateSaveLabel();
@@ -556,10 +563,13 @@ function closeModal() {
 
 // 改绑：把当前正在编辑的这条（聚合模式下是整组）挪到另一个元素上
 function rebindCurrent() {
-  const ids = groupCtx ? groupCtx.ids.slice() : (editingId ? [editingId] : []);
-  if (!ids.length) return;
+  // 只改绑当前选中的那条。聚合弹窗里左边选了 B-166 就只动 B-166，
+  // 不再整组一起挪——整组误伤过一次，这个按钮必须按用户选中的那条走。
+  const cur = groupCtx ? currentAnno() : annotations.find((x) => x.id === editingId);
+  if (!cur) return;
+  const id = cur.id;
   closeModal();          // 先把编辑器里的改动落库，再出去选元素
-  startBindMany(ids);
+  startBindMany([id]);
 }
 
 // 在本组同一个控件下新增一条
