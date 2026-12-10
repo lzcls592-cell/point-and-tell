@@ -14,3 +14,7 @@ data/
 
 # 部署产物（含数据快照，不入库）
 deploy/
+
+# 导出产物（随时可重新生成，不入库）
+原型批注稿-*.html
+prototype-annotated*.html
