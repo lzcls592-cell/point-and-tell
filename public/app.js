@@ -468,6 +468,17 @@ function renderGroupList() {
   });
 }
 
+// 改绑按钮必须跟着当前选中项走：打开弹窗、切换批注、新增一条后都要刷新
+function updateRebindButton(a) {
+  const rb = $('btn-anno-rebind');
+  if (!rb) return;
+  const cur = a || (groupCtx ? currentAnno() : annotations.find((x) => x.id === editingId));
+  if (!cur || cur.selector === undefined) { rb.style.display = 'none'; return; }
+  rb.style.display = '';
+  const no = annoNo(cur.id);
+  rb.textContent = groupCtx ? ('改绑 ' + (no || '此条')) : '改绑此条';
+}
+
 function selectGroupItem(id) {
   if (!groupCtx || groupCtx.cur === id) return;
   flushCurrent();
@@ -477,6 +488,7 @@ function selectGroupItem(id) {
   fillEditor(a);
   $('modal-title').textContent = (a && a.title) || '（无标题）';
   renderGroupList();
+  updateRebindButton(a);
   updateSaveLabel();
 }
 
@@ -491,11 +503,7 @@ function openSingle(a) {
   $('btn-anno-del').style.display = a ? '' : 'none';
   $('btn-anno-add-here').style.display = 'none';
   // 只在编辑既有批注时给改绑入口：新加的还没落库，改绑会 404
-  const rb = $('btn-anno-rebind');
-  if (rb) {
-    rb.style.display = a && a.selector !== undefined ? '' : 'none';
-    rb.textContent = '改绑此条';
-  }
+  updateRebindButton(a);
   if (!a) {
     currentType = 'field';
     $('modal-title').textContent = '添加批注';
@@ -531,12 +539,7 @@ function openGroup(gno, ids, focusId) {
   $('modal-title').textContent = first.title || '（无标题）';
   $('btn-anno-del').style.display = '';
   $('btn-anno-add-here').style.display = '';
-  const rbG = $('btn-anno-rebind');
-  if (rbG) {
-    rbG.style.display = '';
-    const curNo = annoNo(groupCtx.cur);
-    rbG.textContent = '改绑 ' + (curNo || '此条');
-  }
+  updateRebindButton(currentAnno());
   fillEditor(currentAnno());
   renderGroupList();
   updateSaveLabel();
@@ -591,6 +594,7 @@ function addAnnotationHere() {
   groupCtx.cur = na.id;
   groupCtx.filter = '';
   editingId = na.id;
+  updateRebindButton(na);
   $('modal-gno').textContent = groupCtx.gno + '·' + groupCtx.ids.length;
   fillEditor(na);
   renderGroupList();
