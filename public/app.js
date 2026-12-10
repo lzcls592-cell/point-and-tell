@@ -1508,22 +1508,34 @@ $('btn-share').onclick = async () => {
   if (!currentId) { alert('先选一个项目'); return; }
   const btn = $('btn-share');
   const old = btn.textContent;
-  btn.textContent = '生成中…';
+  btn.disabled = true;
   try {
+    // 先把本地批注推到云端，同事打开/刷新才是最新，不会看到旧内容
+    btn.textContent = '同步中…';
+    let pushed = 0, syncNote = '';
+    try {
+      const pr = await api('/api/projects/' + currentId + '/push-cloud', { method: 'POST' });
+      const pd = await pr.json();
+      if (pr.ok) pushed = pd.count || 0;
+      else syncNote = '\n（批注未同步：' + (pd.error || '云端不可达') + '）';
+    } catch (e) {
+      syncNote = '\n（批注未同步：' + e.message + '）';
+    }
+
+    btn.textContent = '生成中…';
     const r = await api('/api/projects/' + currentId + '/share', { method: 'POST' });
     const d = await r.json();
-    // 云端发布页带平台 sharecode 才能访问，转发给同事时要一起带上
-    const sc = new URLSearchParams(location.search).get('sharecode');
-    const urls = (d.urls || []).map((u) => sc ? (u + (u.indexOf('?') >= 0 ? '&' : '?') + 'sharecode=' + encodeURIComponent(sc)) : u);
-    const lan = urls.filter((u) => u.indexOf('127.0.0.1') < 0);
-    const pick = lan[0] || urls[0] || (location.origin + '/share/' + d.token);
-    try { await navigator.clipboard.writeText(pick); } catch (e) {}
-    const extra = lan.length > 1 ? ('\n\n其他可用地址：\n' + lan.slice(1).join('\n')) : '';
-    alert('分享链接已复制到剪贴板：\n' + pick + extra +
-      '\n\n· 同事打开就是只读批注稿，不需要登录\n· 你改了批注，他们刷新就是最新的\n· 这个地址在同一局域网内可用；跨网络需要内网穿透');
+    const link = (d.cloud || (d.urls || [])[0] || '').trim();
+    if (!link) throw new Error('没拿到分享地址');
+    try { await navigator.clipboard.writeText(link); } catch (e) {}
+    alert('分享链接已复制到剪贴板：\n\n' + link +
+      '\n\n· 同事直接打开，只读，不用登录\n' +
+      (pushed ? '· 已同步 ' + pushed + ' 条批注到云端，他们刷新就是最新的\n' : '') +
+      syncNote);
   } catch (e) {
     alert('生成失败：' + e.message);
   } finally {
+    btn.disabled = false;
     btn.textContent = old;
   }
 };

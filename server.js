@@ -1837,11 +1837,20 @@ async function handleApi(req, res, pathname, query) {
       meta.shareAt = Date.now();
       saveMeta(id, meta);
     }
-    // 优先用请求来源拼地址：云端部署时 host 是公网域名，拼局域网 IP 反而没用
+    // 优先给 WorkBuddy 公网地址：本地跑的时候局域网 IP 同事打不开，给了也白给
     const urls = [];
+    let cloud = '';
+    if (CLOUD_BASE) {
+      cloud = CLOUD_BASE.replace(/\/$/, '') + '/share/' + meta.shareToken +
+        (CLOUD_CODE ? '?sharecode=' + encodeURIComponent(CLOUD_CODE) : '');
+      urls.push(cloud);
+    }
+    // 再补上本机地址，局域网内调试用
     const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
     const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http';
-    if (host) urls.push(proto + '://' + host + '/share/' + meta.shareToken);
+    if (host && !/^127\.0\.0\.1|^localhost/i.test(host)) {
+      urls.push(proto + '://' + host + '/share/' + meta.shareToken);
+    }
     const nets = os.networkInterfaces();
     Object.keys(nets).forEach((name) => {
       (nets[name] || []).forEach((n) => {
@@ -1849,7 +1858,7 @@ async function handleApi(req, res, pathname, query) {
       });
     });
     if (!urls.length) urls.push('http://127.0.0.1:' + PORT + '/share/' + meta.shareToken);
-    return sendJson(res, 200, { token: meta.shareToken, urls });
+    return sendJson(res, 200, { token: meta.shareToken, urls, cloud });
   }
   // 撤销分享
   if (pathname === '/api/projects/' + id + '/share' && req.method === 'DELETE') {
