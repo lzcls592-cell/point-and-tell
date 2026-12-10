@@ -1037,6 +1037,15 @@
       return;
     }
     window.addEventListener('message', onMessage);
+    // 管理端也必须监听切页：hash 变了要重建浮标，否则新页批注不出现、切走再回来就没了
+    window.addEventListener('hashchange', function () {
+      if (scanning) return;
+      // SPA 切页是异步的：hash 变了 DOM 可能还没换完，连补两次
+      renderBadges();
+      setTimeout(renderBadges, 180);
+      setTimeout(renderBadges, 500);
+      window.parent.postMessage({ type: 'anno:page', hash: location.hash || '' }, '*');
+    });
   }
 
   if (document.readyState === 'loading') {
