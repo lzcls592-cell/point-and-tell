@@ -733,7 +733,11 @@ function hl(no){
 }
 function notifyPage(){parent.postMessage({type:'anno:page',hash:location.hash||'#ideas',page:currentPage()},'*');setTimeout(place,120);}
 window.addEventListener('hashchange',function(){notifyPage();render();setTimeout(place,80);});
-if(window.MutationObserver){try{var dmo=new MutationObserver(function(){setTimeout(place,60)});
+if(window.MutationObserver){try{var lastOpen=false;var dmo=new MutationObserver(function(){
+  var now=!!document.querySelector('dialog[open]');
+  if(now!==lastOpen){lastOpen=now;if(now)render();      // 弹窗打开时补建之前定位不到的浮标
+  }else{setTimeout(place,60)}
+  });
   dmo.observe(document.documentElement,{attributes:true,attributeFilter:['open'],subtree:true});}catch(e){}}
 window.addEventListener('message',function(ev){var d=ev.data;if(!d)return;
   if(d.type==='anno:hl'){if(d.gno)hlGno(d.gno);else if(d.no)hl(d.no);}

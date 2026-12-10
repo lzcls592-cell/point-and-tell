@@ -18,6 +18,7 @@
   var groups = [];
   var highlightEl = null;
   var picking = false;
+  var lastDialogOpen = false;
   var armed = false;         // 准星是否已开启（picking 为真但 armed 为假时= 浏览模式）
   var multiPick = false;
   var popoverEl = null;
@@ -648,10 +649,18 @@
         mo.observe(document.body, { childList: true, subtree: true });
       } catch (e) { }
       // 弹窗开合改的是 open 属性（节点没增删），上面的观察器看不见。
+      // 弹窗内容是打开时才渲染的：页面加载时定位不到的批注，这里要重建一次才能补上浮标。
       // 只盯 open，不碰 style/class，避免踩到上面的死循环。
       try {
         var dialogMo = new MutationObserver(function () {
-          positionBadges(); warm(500);
+          var anyOpen = !!document.querySelector('dialog[open]');
+          if (anyOpen !== lastDialogOpen) {
+            lastDialogOpen = anyOpen;
+            renderBadges();          // 弹窗一开，把之前定位不到的浮标补建出来
+          } else {
+            positionBadges();
+          }
+          warm(500);
         });
         dialogMo.observe(document.documentElement, {
           attributes: true, attributeFilter: ['open'], subtree: true
