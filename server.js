@@ -640,6 +640,8 @@ function _warmLoop(){_warmRaf=0;if(Date.now()>_warmUntil)return;place();_warmRaf
 function warm(ms){_warmUntil=Math.max(_warmUntil,Date.now()+(ms||600));if(!_warmRaf)_warmRaf=requestAnimationFrame(_warmLoop);}
 function watchTick(){
   if(document.hidden||!badges.length)return;
+  // 弹窗内切 tab 会重建 DOM，挂在 dialog 里的浮标被删；浮标掉线就重建
+  for(var j=0;j<badges.length;j++){if(!badges[j].dom.isConnected){render();return;}}
   for(var i=0;i<badges.length;i++){var b=badges[i];
     if(!b.el||!b.el.isConnected)continue;
     var r=b.el.getBoundingClientRect(),p=b._r;

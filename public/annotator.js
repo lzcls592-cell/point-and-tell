@@ -619,6 +619,11 @@
   }
   function watchTick() {
     if (document.hidden || !badges.length) return;
+    // 弹窗内部切 tab / 重渲染会把挂在 dialog 里的浮标 DOM 一起删掉。
+    // 浮标自己都掉线了，光重排没用，得重建。
+    for (var j = 0; j < badges.length; j++) {
+      if (!badges[j].isConnected) { renderBadges(); return; }
+    }
     for (var i = 0; i < badges.length; i++) {
       var b = badges[i];
       var el = badgeEl(b);
