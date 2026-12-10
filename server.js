@@ -560,9 +560,20 @@ function currentPage(){var h=location.hash||'#ideas';
   var i=h.indexOf('/');if(i>0&&PAGEMAP[h.slice(0,i)])return PAGEMAP[h.slice(0,i)];
   return '';}
 function pageMatch(a){
-  var cur=currentPage();if(!cur)return true;
+  var cur=currentPage();
   var ap=a.page||'';
-  if(!ap)return true;
+  // 没记页面的批注：按精确选择器在当前页能否唯一定位判断，别无条件放行全部页面
+  if(!ap){
+    var precise=(a.selectors||[]).filter(function(s){return selScore(s)>=12});
+    for(var q=0;q<precise.length;q++){
+      try{var f=document.querySelectorAll(precise[q]);
+        if(f.length===1)return true;
+        if(f.length>1)return false;
+      }catch(e){}
+    }
+    return !cur;
+  }
+  if(!cur)return true;
   // 当前页名与批注 page 做双向包含匹配；"创作中心/模版广场" 与 "模版广场" 算同页
   if(ap.indexOf(cur)>=0||cur.indexOf(ap)>=0)return true;
   var parts=ap.split(/[\\/·]/).map(function(x){return x.trim()}).filter(Boolean);

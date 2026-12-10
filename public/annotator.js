@@ -724,7 +724,20 @@
   }
   function pageMatch(a) {
     var cur = currentPageName();
-    if (!cur || !a.page) return true;
+    // 批注没记页面（老数据）：不再无条件放行全部页面。
+    // 精确选择器若能在当前页找到唯一定位，就只认这一处；否则交给泛选择器页面判定。
+    if (!a.page) {
+      var precise = (a.selectors || []).filter(function (s) { return selectorScore(s) >= 12; });
+      for (var q = 0; q < precise.length; q++) {
+        try {
+          var found = document.querySelectorAll(precise[q]);
+          if (found.length === 1) return true;   // 当前页有唯一落点 → 认
+          if (found.length > 1) return false;    // 多个页面都命中 → 不认，避免串页
+        } catch (e) {}
+      }
+      return !cur;   // 当前页都认不出时才放行
+    }
+    if (!cur) return true;
     if (a.page.indexOf(cur) >= 0 || cur.indexOf(a.page) >= 0) return true;
     var parts = String(a.page).split(/[\/·]/).map(function (x) { return x.trim(); }).filter(Boolean);
     return parts.some(function (p) { return p.indexOf(cur) >= 0 || cur.indexOf(p) >= 0; });

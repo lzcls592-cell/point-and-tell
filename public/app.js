@@ -616,6 +616,7 @@ async function saveAnnotation() {
       level: 'element',
       selector: pendingSel.selector,
       selectors: pendingSel.selectors,
+      page: pendingSel.page || '',
       type: v.type, title: v.title, rule: v.rule,
       review: v.review, prdRef: v.prdRef,
       createdAt: Date.now(), updatedAt: Date.now()
@@ -1322,7 +1323,11 @@ window.addEventListener('message', (ev) => {
       bindAnnosToElement(ids, d.selector, d.selectors, pg);
       return;
     }
-    pendingSel = { selector: d.selector, selectors: d.selectors };
+    // 必须记下页面：否则新批注 page 为空，pageMatch 会放行全部页面，
+    // 同一选择器的浮标在所有页面标题上都冒出来
+    const h0 = d.hash || '';
+    const pg0 = (pageMap && (pageMap[h0] || pageMap[h0.split('/')[0]])) || '';
+    pendingSel = { selector: d.selector, selectors: d.selectors, page: pg0 };
     openModal('add');
     $('ann-title').value = d.text || '';
   } else if (d.type === 'anno:cancel') {
