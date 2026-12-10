@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>指指点点 · 原型批注稿生成器</title>
+  <script>
+    (function () {
+      var mode = 'system';
+      try { mode = localStorage.getItem('annokit-theme') || 'system'; } catch (e) {}
+      var dark = mode === 'dark' || (mode === 'system' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.dataset.themeMode = mode;
+    })();
+  </script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <button id="btn-sidebar-toggle" title="收起项目栏" aria-label="收起项目栏">‹</button>
+      <div class="brand">
+        <img src="/logo.png" alt="指指点点" class="brand-logo logo-on-light">
+        <img src="/logo-dark.png" alt="指指点点" class="brand-logo logo-on-dark">
+        <div class="brand-sub">POINT &amp; TELL</div>
+      </div>
+      <div id="project-list"></div>
+      <button id="new-project" class="primary">+ 新建项目</button>
+    </aside>
+
+    <button id="btn-sidebar-open" title="展开项目栏" aria-label="展开项目栏">›</button>
+
+    <main id="main">
+      <div id="topbar">
+        <div class="title" id="project-title">未选择项目</div>
+        <select id="model-select" title="AI 模型"></select>
+        <button id="btn-theme" title="切换主题（跟随系统 / 浅色 / 深色）" aria-label="切换主题"></button>
+        <button id="btn-export-html" class="ghost">导出批注原型</button>
+        <button id="btn-export-print" class="ghost">导出评审稿</button>
+        <button id="btn-export-md" class="ghost">导出清单 MD</button>
+        <button id="btn-export-csv" class="ghost">导出清单 CSV</button>
+      </div>
+
+      <div id="tabs">
+        <div class="tab active" data-tab="proto">原型</div>
+        <div class="tab" data-tab="prd">PRD</div>
+        <div class="tab" data-tab="list">批注清单</div>
+        <div class="tab" data-tab="ai">AI 对齐</div>
+      </div>
+
+      <div id="content">
+        <!-- 原型 -->
+        <div class="tab-pane active" id="pane-proto">
+          <div id="proto-toolbar">
+            <button id="btn-upload-proto">上传原型 HTML</button>
+            <input type="file" id="proto-file" accept=".html,.htm" style="display:none">
+            <button id="btn-add-anno" class="primary" disabled>＋ 添加批注</button>
+            <button id="btn-sync" class="ghost">同步到云端</button>
+            <button id="btn-share" class="ghost">分享链接</button>
+            <button id="btn-refresh" class="ghost">刷新预览</button>
+            <span id="proto-hint">尚未上传原型</span>
+          </div>
+          <div id="pick-bar">
+            <span class="pick-live"></span>
+            <span class="pick-text">在原型上点选要批注的元素：先切页面或开弹窗，再点「开始选择元素」</span>
+            <button id="btn-pick-arm" class="primary">开始选择元素</button>
+            <span class="pick-kbd">Esc</span>
+            <button id="btn-pick-cancel" class="ghost">取消</button>
+          </div>
+          <div id="proto-wrap">
+            <iframe id="proto-frame" title="原型预览"></iframe>
+            <div id="proto-empty">
+              <div class="pe-icon">◎</div>
+              <h2>这个项目还没有原型</h2>
+              <p>上传单文件 HTML 原型后，就能在上面点选元素打批注了。</p>
+              <p class="pe-tip">纯本地处理，原型不会上传到任何服务器。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- PRD -->
+        <div class="tab-pane" id="pane-prd">
+          <div id="prd-pane">
+            <div class="pane-head">
+              <div class="pane-label">SOURCE DOCUMENT</div>
+              <h1 class="pane-title">PRD 内容</h1>
+            </div>
+            <div id="prd-src">
+              <button class="src-btn active" data-src="text">粘贴文本</button>
+              <button class="src-btn" data-src="markdown">本地 Markdown</button>
+              <button class="src-btn" data-src="feishu">飞书链接</button>
+              <input type="file" id="prd-md-file" accept=".md,.markdown,.txt" style="display:none">
+            </div>
+            <div id="prd-feishu">
+              <input type="text" id="feishu-url" placeholder="粘贴飞书文档链接，点「从飞书拉取」自动读取正文+嵌入表格">
+            </div>
+            <textarea id="prd-editor" placeholder="在此粘贴或录入 PRD 内容…"></textarea>
+            <div class="prd-actions">
+              <button id="btn-fetch-prd" class="ghost">从飞书拉取</button>
+              <button id="btn-save-prd" class="primary">保存 PRD</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 批注清单 -->
+        <div class="tab-pane" id="pane-list">
+          <div id="list-pane">
+            <div class="pane-head">
+              <div class="pane-label">ANNOTATIONS</div>
+              <h1 class="pane-title">批注清单</h1>
+            </div>
+            <div id="list-seg">
+              <button class="list-seg-btn active" data-seg="elem" type="button">元素批注 <span class="seg-n" id="seg-elem-n">0</span></button>
+              <button class="list-seg-btn" data-seg="global" type="button">全局批注 <span class="seg-n" id="seg-global-n">0</span></button>
+            </div>
+
+            <div id="elem-view">
+              <div id="list-stat" class="list-stat"></div>
+              <div id="list-filter">
+                <button class="filter-btn active" data-type="">全部</button>
+                <button class="filter-btn" data-type="field">字段规则</button>
+                <button class="filter-btn" data-type="interaction">交互行为</button>
+                <button class="filter-btn" data-type="state">异常态/状态</button>
+                <button class="filter-btn" data-type="metric">数据口径</button>
+                <button class="filter-btn" data-type="permission">权限可见</button>
+                <button class="filter-btn" data-type="version">版本关联</button>
+              </div>
+              <div id="list-container"><div class="empty-hint">暂无批注</div></div>
+            </div>
+
+            <div id="global-view" style="display:none">
+              <div id="global-toolbar">
+                <input type="text" id="global-search" placeholder="搜索标题、规则或出处">
+                <span id="global-tip" class="global-tip">选中一条，点「绑定元素」后到原型上点它该挂的控件</span>
+              </div>
+              <div id="global-stat" class="list-stat"></div>
+              <div id="global-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- AI 对齐 -->
+        <div class="tab-pane" id="pane-ai">
+          <div id="ai-pane">
+            <div id="gen-panel">
+              <div class="pane-label">WORKFLOW</div>
+              <h2>一键生成原型批注稿</h2>
+              <p class="gen-desc">自动拆条 PRD → 全量归位到原型 → 生成单文件批注稿（左侧原型 + 右侧规则，双击即可发给开发）</p>
+              <button id="btn-gen-all" class="primary big">生成批注稿</button>
+              <span id="gen-status" class="ai-status">就绪</span>
+              <div id="gen-steps" class="gen-steps"></div>
+            </div>
+            <!-- 旧的分步流程已下线。DOM 保留为隐藏占位，避免历史逻辑取不到节点报错。 -->
+            <div id="ai-legacy" hidden aria-hidden="true">
+              <button id="btn-ai-split" type="button"></button>
+              <button id="btn-ai-align" type="button" disabled></button>
+              <span id="ai-status"></span>
+              <div id="ai-queue"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 批注编辑弹窗（单条 / 聚合双栏两种形态，由 #modal.group-mode 切换） -->
+  <div id="modal-mask">
+    <div id="modal">
+      <div id="modal-title-row">
+        <span id="modal-gno" class="m-badge"></span>
+        <h3 id="modal-title">添加批注</h3>
+        <span id="modal-meta"></span>
+      </div>
+      <div id="modal-body">
+        <aside id="g-list">
+          <div id="g-chips"></div>
+          <div id="g-items"></div>
+        </aside>
+        <section id="g-editor">
+          <div class="field">
+            <label>批注类型</label>
+            <div class="type-grid" id="type-grid"></div>
+          </div>
+          <div class="field">
+            <label>标题</label>
+            <input type="text" id="ann-title" placeholder="如：提交按钮">
+          </div>
+          <div class="field">
+            <label>规则 <span class="md-hint">支持 Markdown：表格可直接粘贴（从 Excel、飞书、网页表格粘进来会自动转）</span></label>
+            <textarea id="ann-rule" placeholder="核心规则：正常要求是什么，异常/边界/失败时怎么表现，都写在这里，保留关键数字与约束。&#10;需要表格时直接贴：&#10;| 列一 | 列二 |&#10;| --- | --- |&#10;| 值 | 值 |"></textarea>
+            <div id="rule-preview" class="rule-preview md-body"></div>
+          </div>
+          <div class="field">
+            <label>评审意见</label>
+            <textarea id="ann-review" class="short" placeholder="评审时对这条规则的疑问、补充或结论（可留空）"></textarea>
+          </div>
+          <div class="field">
+            <label>PRD 出处（可选）</label>
+            <input type="text" id="ann-prdref" placeholder="如：PRD 3.2 节 · 字段规则">
+          </div>
+        </section>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-anno-rebind" class="ghost">改绑元素</button>
+        <button id="btn-anno-add-here" class="ghost">＋ 在此控件新增</button>
+        <button id="btn-anno-del" class="danger">删除此条</button>
+        <button id="btn-anno-cancel" class="ghost">取消</button>
+        <button id="btn-anno-save" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/motion.js"></script>
+  <script src="/md.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
