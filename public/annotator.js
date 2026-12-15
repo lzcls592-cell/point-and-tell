@@ -142,6 +142,82 @@
     }
     return null;
   }
+
+  // ---- 定位到批注：切页 / 下钻 / 开弹窗，再滚动高亮 ----
+  // 批注 page 形如：创作中心/模版广场、创作中心/模版广场·下钻:imports/paid、
+  // 创作中心/模版广场·弹窗:导入模版广场素材。解析出基础页 hash + 下钻路径 + 弹窗动作。
+  var PAGE_TO_HASH = {
+    '创作中心/模版广场': '#ideas', '模版广场': '#ideas', '我的模版': '#ideas/mine',
+    '爆款模版': '#ideas/burst', '新建创作': '#create', '创作记录': '#history',
+    '工具库': '#tools', '美摄特效配置': '#effects', '导入记录': '#imports',
+    '成片结果': '#result/sample-coast', '编辑成片': '#edit/sample-coast',
+    '视频包装': '#pack', '生成中': '#busy'
+  };
+  // 弹窗标题 → 打开它的 data-a 动作。找不到时用选择器本身兜底。
+  var DIALOG_ACTION = {
+    '导入模版广场素材': 'adOpen',
+    '音乐库': 'pickAudio:music', '配音': 'pickAudio:voice'
+  };
+  function waitMs(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function hashForPage(pageText) {
+    if (!pageText) return '';
+    // 基础页部分：取 · 之前，去掉 / 后的子级（如 创作中心/模版广场 → 模版广场）
+    var base = String(pageText).split('·')[0].trim();
+    if (PAGE_TO_HASH[base]) return PAGE_TO_HASH[base];
+    var short = base.split('/').pop().trim();
+    return PAGE_TO_HASH[short] || '';
+  }
+  function openDialogByAction(act) {
+    var btn = document.querySelector('[data-a="' + act + '"]');
+    if (btn && !btn.disabled) { try { btn.click(); return true; } catch (e) {} }
+    return false;
+  }
+  async function gotoAnnotation(a) {
+    if (!a) return;
+    // 已在当前视图：直接滚
+    var el = locate(a);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); flashHighlight(el); return; }
+
+    var pageText = a.page || '';
+    var dialogName = '', drill = '';
+    var dm = pageText.match(/·弹窗:([^·]+)/);
+    var dr = pageText.match(/·下钻:([^·]+)/);
+    if (dm) dialogName = dm[1].trim();
+    if (dr) drill = dr[1].trim();
+
+    // 1) 切到目标页（下钻路径优先当 hash，否则用基础页 hash）
+    var targetHash = drill ? ('#' + drill.replace(/^\//, '')) : hashForPage(pageText);
+    if (targetHash && (location.hash || '#') !== targetHash && location.hash !== targetHash) {
+      location.hash = targetHash;
+      await waitMs(600);   // 等 SPA 路由重渲染
+    }
+
+    // 2) 弹窗：先回基础页，再点开对应弹窗
+    if (dialogName) {
+      var baseHash = hashForPage(pageText);
+      if (baseHash && location.hash !== baseHash) { location.hash = baseHash; await waitMs(500); }
+      var act = DIALOG_ACTION[dialogName];
+      if (act) { openDialogByAction(act); await waitMs(450); }
+    }
+
+    // 3) 重新定位并滚动高亮；一次没出来再补一次（异步渲染兜底）
+    el = locate(a);
+    if (!el) { await waitMs(350); el = locate(a); }
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      flashHighlight(el);
+    } else {
+      window.parent.postMessage({ type: 'anno:locate-failed', id: a.id, title: a.title || '' }, '*');
+    }
+    renderBadges();
+  }
+  // 短暂高亮元素，让用户看清定位到了哪
+  function flashHighlight(el) {
+    var old = el.style.outline, oldBg = el.style.background;
+    el.style.outline = '2px solid #E86A80';
+    el.style.outlineOffset = '2px';
+    setTimeout(function () { el.style.outline = old; el.style.background = oldBg; }, 1800);
+  }
   function textOf(el) {
     var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
     return t.length > 40 ? t.slice(0, 40) + '…' : t;
@@ -991,8 +1067,7 @@
     if (d.type === 'anno:cancel') stopPick();
     if (d.type === 'anno:highlight') {
       var a = byId[d.id];
-      var el = a && locate(a);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (a) gotoAnnotation(a);
     }
     if (d.type === 'anno:verify') {
       // 上传新原型后核对：当前批注里有多少条在新 DOM 里找不到落点

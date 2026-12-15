@@ -1356,6 +1356,8 @@ window.addEventListener('message', (ev) => {
     } else {
       $('proto-hint').textContent = '原型已加载 · 批注落点全部正常';
     }
+  } else if (d.type === 'anno:locate-failed') {
+    $('proto-hint').textContent = '定位失败 · 该批注元素在当前原型里找不到，可能需重新改绑';
   } else if (d.type === 'anno:disarm') {
     pickArmed = false;
     renderPickBar();
