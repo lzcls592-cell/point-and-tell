@@ -1818,17 +1818,36 @@ async function handleApi(req, res, pathname, query) {
     const payload = JSON.stringify({ annotations: annos, shareToken: meta && meta.shareToken || '' });
     const url = CLOUD_BASE.replace(/\/$/, '') + '/api/projects/' + id + '/annotations' +
       '?sharecode=' + encodeURIComponent(CLOUD_CODE);
-    try {
+    // 云端托管实例空闲会休眠，唤醒首包常超时；网络也偶发抖动。
+    // 加显式超时 + 失败重试一次（只重试网络错误和 5xx，4xx 重试没意义）。
+    const putCloud = async () => {
       const rr = await fetch(url, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: payload
+        body: payload,
+        signal: AbortSignal.timeout(20000)
       });
       const txt = await rr.text();
-      if (!rr.ok) return sendJson(res, 502, { error: '云端返回 ' + rr.status + '：' + txt.slice(0, 200) });
+      if (!rr.ok) {
+        const err = new Error('云端返回 ' + rr.status + '：' + txt.slice(0, 200));
+        err.cloudStatus = rr.status;
+        throw err;
+      }
+      return txt;
+    };
+    try {
+      try {
+        await putCloud();
+      } catch (e1) {
+        // 4xx 是配置/权限问题，重试解决不了
+        if (e1.cloudStatus >= 400 && e1.cloudStatus < 500) throw e1;
+        await new Promise((r) => setTimeout(r, 800));
+        await putCloud();
+      }
       return sendJson(res, 200, { ok: true, count: annos.length });
     } catch (e) {
-      return sendJson(res, 502, { error: '连不上云端：' + e.message });
+      if (e.cloudStatus) return sendJson(res, 502, { error: e.message });
+      return sendJson(res, 502, { error: '连不上云端：' + e.message + '（已自动重试一次）' });
     }
   }
 
