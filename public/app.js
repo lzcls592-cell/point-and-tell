@@ -1490,14 +1490,14 @@ $('btn-sidebar-open').onclick = () => setSidebar(false);
 // 本地改完批注 → 推到云端，同事刷新分享页即见最新
 $('btn-sync').onclick = async () => {
   if (!currentId) { alert('先选一个项目'); return; }
-  if (!confirm('把当前项目的批注同步到云端？云端现有批注会被本地这份覆盖。')) return;
+  if (!confirm('把当前项目的批注和原型同步到云端？云端现有内容会被本地这份覆盖。')) return;
   const btn = $('btn-sync'); const old = btn.textContent;
   btn.textContent = '同步中…'; btn.disabled = true;
   try {
     const r = await api('/api/projects/' + currentId + '/push-cloud', { method: 'POST' });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || '同步失败');
-    alert('已同步 ' + d.count + ' 条批注到云端。同事刷新分享页即可看到最新。');
+    alert('已同步 ' + d.count + ' 条批注' + (d.protoSynced ? ' + 原型' : '') + '到云端。同事刷新分享页即可看到最新。');
   } catch (e) {
     alert('同步失败：' + e.message);
   } finally {
@@ -1514,10 +1514,10 @@ $('btn-share').onclick = async () => {
   try {
     // 先把本地批注推到云端，同事打开/刷新才是最新，不会看到旧内容
     btn.textContent = '同步中…';
-    let pushed = 0, syncNote = '';
+    let pushed = 0, syncNote = '', pd = null;
     try {
       const pr = await api('/api/projects/' + currentId + '/push-cloud', { method: 'POST' });
-      const pd = await pr.json();
+      pd = await pr.json();
       if (pr.ok) pushed = pd.count || 0;
       else syncNote = '\n（批注未同步：' + (pd.error || '云端不可达') + '）';
     } catch (e) {
@@ -1532,7 +1532,7 @@ $('btn-share').onclick = async () => {
     try { await navigator.clipboard.writeText(link); } catch (e) {}
     alert('分享链接已复制到剪贴板：\n\n' + link +
       '\n\n· 同事直接打开，只读，不用登录\n' +
-      (pushed ? '· 已同步 ' + pushed + ' 条批注到云端，他们刷新就是最新的\n' : '') +
+      (pushed ? '· 已同步 ' + pushed + ' 条批注' + (pd && pd.protoSynced ? ' + 原型' : '') + '到云端，他们刷新就是最新的\n' : '') +
       syncNote);
   } catch (e) {
     alert('生成失败：' + e.message);

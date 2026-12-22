@@ -1809,42 +1809,53 @@ async function handleApi(req, res, pathname, query) {
     return sendJson(res, 200, { ok: true });
   }
 
-  // 把本地当前项目的批注整体推到云端（本地编辑 → 云端分享页刷新即最新）
+  // 把本地当前项目的批注和原型一起推到云端（本地编辑 → 云端分享页刷新即最新）
   if (pathname === '/api/projects/' + id + '/push-cloud' && req.method === 'POST') {
     if (!CLOUD_BASE) return sendJson(res, 400, { error: '尚未配置云端地址（.env 里加 ANNO_CLOUD_BASE / ANNO_CLOUD_CODE）' });
     const annos = loadAnnotations(id);
     const meta = projectMeta(id);
     // 顺带把分享 token 也带上，云端链接保持一致
     const payload = JSON.stringify({ annotations: annos, shareToken: meta && meta.shareToken || '' });
-    const url = CLOUD_BASE.replace(/\/$/, '') + '/api/projects/' + id + '/annotations' +
-      '?sharecode=' + encodeURIComponent(CLOUD_CODE);
+    const base = CLOUD_BASE.replace(/\/$/, '');
+    const qs = '?sharecode=' + encodeURIComponent(CLOUD_CODE);
     // 云端托管实例空闲会休眠，唤醒首包常超时；网络也偶发抖动。
     // 加显式超时 + 失败重试一次（只重试网络错误和 5xx，4xx 重试没意义）。
-    const putCloud = async () => {
-      const rr = await fetch(url, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        signal: AbortSignal.timeout(20000)
-      });
-      const txt = await rr.text();
-      if (!rr.ok) {
-        const err = new Error('云端返回 ' + rr.status + '：' + txt.slice(0, 200));
-        err.cloudStatus = rr.status;
-        throw err;
-      }
-      return txt;
-    };
-    try {
+    const sendCloud = async (method, path, body, timeoutMs) => {
+      const fn = async () => {
+        const rr = await fetch(base + path + qs, {
+          method, headers: { 'Content-Type': 'application/json' }, body,
+          signal: AbortSignal.timeout(timeoutMs)
+        });
+        const txt = await rr.text();
+        if (!rr.ok) {
+          const err = new Error('云端返回 ' + rr.status + '：' + txt.slice(0, 200));
+          err.cloudStatus = rr.status;
+          throw err;
+        }
+        return txt;
+      };
       try {
-        await putCloud();
+        return await fn();
       } catch (e1) {
-        // 4xx 是配置/权限问题，重试解决不了
         if (e1.cloudStatus >= 400 && e1.cloudStatus < 500) throw e1;
         await new Promise((r) => setTimeout(r, 800));
-        await putCloud();
+        return await fn();
       }
-      return sendJson(res, 200, { ok: true, count: annos.length });
+    };
+    try {
+      // 先推原型再推批注：分享页的浮标是按新原型元素定位的，顺序反了中间态会错位
+      let protoSynced = false;
+      const protoPath = path.join(projectDir(id), 'prototype.html');
+      if (fs.existsSync(protoPath)) {
+        const protoBody = JSON.stringify({
+          content: fs.readFileSync(protoPath, 'utf8'),
+          filename: (meta && meta.prototypeName) || 'prototype.html'
+        });
+        await sendCloud('POST', '/api/projects/' + id + '/prototype', protoBody, 60000);
+        protoSynced = true;
+      }
+      await sendCloud('PUT', '/api/projects/' + id + '/annotations', payload, 20000);
+      return sendJson(res, 200, { ok: true, count: annos.length, protoSynced });
     } catch (e) {
       if (e.cloudStatus) return sendJson(res, 502, { error: e.message });
       return sendJson(res, 502, { error: '连不上云端：' + e.message + '（已自动重试一次）' });
