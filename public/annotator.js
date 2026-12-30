@@ -859,8 +859,13 @@
     if (scanning) return;
     clearBadges();
     buildIdMap();
-    var list = annotations.filter(function (a) { return a.level !== 'global' && a.selector && pageMatch(a); });
-    groups = buildGroups(list);
+    // 编号必须和侧栏清单、分享页同一套：在「全部可见元素批注」上分组算 gno（全局），
+    // 再筛掉不属于当前页的组。两个坑：
+    // 1) 先按当前页过滤再分组 → 组号随页面重排，和分享页对不上；
+    // 2) 漏了 !a.mergedInto → 已合并进别的批注的隐藏条目也占组号，编号整体错位。
+    var all = annotations.filter(function (a) { return !a.mergedInto && a.level !== 'global' && a.selector; });
+    var allGroups = buildGroups(all);
+    groups = allGroups.filter(function (g) { return g.items.some(pageMatch); });
     // 多个组的定位选择器可能收敛到同一个元素（如都落到同一个 .btn）：
     // 同一元素只出一个浮标，把条数合并进去，避免浮标被避让逻辑排成一列堆叠
     var merged = [], byEl = [];
